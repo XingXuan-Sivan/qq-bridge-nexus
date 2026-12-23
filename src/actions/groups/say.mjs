@@ -2,13 +2,31 @@
 //
 // `reactions` 是平台声明的反应种类：核心只知道「有多少种、叫什么」，不知道哪一种对应
 // 平台上的什么动作——那句话由 `actions.reactions` 的标签拼出来。
+import { presenceIntent } from './presence.mjs';
 import { z } from '../schema.mjs';
 import { agentApi, serializeModelData } from '../execute.mjs';
 
-const RICH_TEXT = z.union([z.string(), z.number(), z.boolean()]);
+function receiptAction(op, label, summary) {
+  return {
+    op, label, summary, requires: ['say'],
+    params: { handle: z.string().min(1).describe('本会话发送时返回的句柄') },
+    async run({ key, token, handle }) {
+      try {
+        const data = await agentApi(`/api/outbox/${op}`, {
+          method: 'POST', body: JSON.stringify({key, handle}), headers: { 'x-agent-token': token },
+        });
+        return { content: [{ type:'text', text:serializeModelData(data) }] };
+      } catch (error) {
+        return { content: [{ type:'text', text:`${label}失败，${error?.message ?? error}` }], isError:true };
+      }
+    },
+  };
+}
 
 const media = z.object({
-  type: z.enum(['image', 'voice', 'video', 'file']),
+  id: z.string().optional().describe('当前会话的媒体引用'),
+  as: z.enum(['image', 'voice', 'video', 'file']).optional(),
+  type: z.enum(['image', 'voice', 'video', 'file']).optional(),
   path: z.string().optional().describe('本机文件路径（受工作区限制）'),
   url: z.string().optional().describe('http(s) 链接'),
   name: z.string().optional().describe('file/video 的显示名')
@@ -24,15 +42,22 @@ export default {
       label: '发消息',
       summary: '发文本/媒体/引用/@，返回发送句柄',
       requires: ['say'],
+      paramRequires: {
+        finish: ['turnFinish'], readThroughSeq: ['turnFinish', 'inbox'],
+        presence: ['turnFinish', 'inbox', 'presence'],
+      },
       params: {
+        finish: z.boolean().optional().describe('本轮最后一次发言可同时收尾。若返回 finished=false，已发内容不要重发'),
+        readThroughSeq: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional().describe('同时收尾时确认已展示的连续水位'),
+        presence: presenceIntent,
         messages: z.union([z.string(), z.array(z.string()).min(1)])
           .describe('要分条说的话：字符串=一条，数组=多条；每条要读起来完整'),
         replyTo: z.union([z.number(), z.string()]).optional().describe('要引用/回复的消息 id（非零整数，可为负数）'),
-        mention: z.union([z.number(), z.string()]).optional().describe('要 @ 的群成员 用户 id（群聊）'),
-        media: media.optional().describe('媒体段：type + path 或 url，可选 name；表情不走这里'),
+        mention: z.union([z.number(), z.string()]).optional().describe('要 @ 的群成员 用户 id（群聊）；与 replyTo 二选一'),
+        media: media.optional().describe('使用 id 和 as 发送资源，或指定 type 与工作区 path 或 url'),
         reactions: z.array(z.string()).max(3).optional().describe('顺手动作，形如 <种类>:<参数>；种类见本平台声明的反应')
       },
-      run: async ({ key, token, messages, replyTo, mention, media, reactions }) => {
+      run: async ({ key, token, messages, replyTo, mention, media, reactions, finish, readThroughSeq, presence }) => {
         if (!messages && !media && !reactions?.length) {
           const names = ['messages', 'media', 'reactions'];
           return { content: [{ type: 'text', text: `say 需要至少一种内容：${names.join('、')}` }], isError: true };
@@ -40,7 +65,7 @@ export default {
         try {
           const data = await agentApi('/api/outbox/say', {
             method: 'POST',
-            body: JSON.stringify({ key, messages, replyTo, mention, media, reactions }),
+            body: JSON.stringify({ key, messages, replyTo, mention, media, reactions, finish, readThroughSeq, presence }),
             headers: { 'x-agent-token': token },
             timeoutMs: 300000
           });
@@ -50,52 +75,8 @@ export default {
         }
       }
     },
-    {
-      op: 'send_voice',
-      label: '发语音',
-      summary: '发一条语音',
-      requires: ['sendVoice'],
-      enabled: (cfg) => cfg.voice?.enabled !== false,
-      params: {
-        voice: z.string().describe('语音名或资源 id'),
-        label: z.string().optional().describe('显示的语音名；省略时用配置里的名字'),
-        verify: z.boolean().optional().describe('发送前后做一次收件校验，默认开'),
-        readback: z.boolean().optional().describe('检查是否被平台回读成音频段，默认关')
-      },
-      run: async ({ key, token, voice, label, verify, readback }) => {
-        try {
-          const data = await agentApi('/api/socialV2/send-voice', {
-            method: 'POST',
-            body: JSON.stringify({ key, voice, label: label || '', verify: verify !== false, readback: readback === true, token }),
-            headers: { 'x-agent-token': token },
-            timeoutMs: 300000
-          });
-          return { content: [{ type: 'text', text: serializeModelData(data) }] };
-        } catch (error) {
-          return { content: [{ type: 'text', text: `发送语音失败：${error?.message ?? error}` }], isError: true };
-        }
-      }
-    },
-    {
-      op: 'list_voices',
-      label: '看语音库',
-      summary: '列出可用语音',
-      requires: ['sendVoice'],
-      enabled: (cfg) => cfg.voice?.enabled !== false,
-      params: {
-        probe: z.boolean().optional().describe('顺手测一次平台语音能力，默认开')
-      },
-      run: async ({ key, token, probe }) => {
-        try {
-          const query = new URLSearchParams({ key });
-          if (probe === false) query.set('probe', '0');
-          const data = await agentApi(`/api/socialV2/voices?${query}`, { headers: { 'x-agent-token': token } });
-          return { content: [{ type: 'text', text: serializeModelData(data) }] };
-        } catch (error) {
-          return { content: [{ type: 'text', text: `获取语音库失败：${error?.message ?? error}` }], isError: true };
-        }
-      }
-    },
+    receiptAction('status', '查回执', '查看本会话发送句柄的投递进度和平台回执'),
+    receiptAction('retry', '续发', '仅对明确失败的句柄续发剩余步骤，未知结果请先核对'),
     {
       op: 'search_images',
       label: '搜网图',

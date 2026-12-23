@@ -25,7 +25,7 @@ import { readConsoleSource } from './console-source.mjs';
 import { configViews } from '../src/config/platforms.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
-const bridge = fs.readFileSync(path.join(ROOT, 'src', 'bridge.js'), 'utf8');
+const bridge = fs.readFileSync(path.join(ROOT, 'src', 'bridge-runtime.js'), 'utf8');
 // P7 第四步：健康判定与兜底轮询搬到了这个模块（bridge 只留接线与薄包装）。
 const healthModule = fs.readFileSync(path.join(ROOT, 'src', 'upstream', 'snowluma-health.mjs'), 'utf8');
 const consoleHtml = readConsoleSource();

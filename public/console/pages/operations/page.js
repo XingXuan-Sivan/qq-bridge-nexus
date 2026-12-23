@@ -1,6 +1,8 @@
-// 调试与运维页：测试发送、桥接控制、后台控制端引导。
-// 结构照搬迁移前 index.html 的 #section-test-send / #section-maintenance / #section-notify；
-// 片段由路由器注入后再调 init()，这里直接绑定按钮。
+import { getCurrentPage } from '../../js/router.js';
+import { tabsHtml, initTabs } from '../../components/tabs/tabs.js';
+import { initConversations } from './conversations.js';
+import { logClient, logViewer } from '../../components/terminal/log-reader.js';
+import { waitForRestart } from '../../js/release.js';
 import { api } from '../../js/api.js';
 import { renderFields } from '../../components/form/form.js';
 import { alertBox, confirmBox } from '../../components/message-box/message-box.js';
@@ -10,12 +12,6 @@ import { cardHtml } from '../../components/card/card.js';
 // 卡片外壳由 components/card 的 cardHtml 生成，page.html 只留 #operationsCards 宿主；
 // 卡片里的 [data-operations-fields] 挂载点交给 renderOperationsFieldGroups() 渲染。
 const OPERATIONS_CARDS = [
-  {
-    id: 'section-activity',
-    title: '活动日志（最近 100 条）',
-    note: '每 3 秒自动同步',
-    body: '<div data-operations-fields="activity"></div>',
-  },
   {
     id: 'section-test-send',
     title: '测试发送',
@@ -50,6 +46,7 @@ function renderOperationsFieldGroups() {
 export function init() {
   renderCards();
   renderOperationsFieldGroups();
+  initLogs();
   document.getElementById('tsSend').addEventListener('click', async () => {
     const r = await api('/api/test-send', 'POST', {
       key: document.getElementById('tsKey').value.trim(),
@@ -62,8 +59,19 @@ export function init() {
 
   document.getElementById('restartBtn').addEventListener('click', async () => {
     if (!(await confirmBox({ message: '确定重启桥接？', danger: true, confirmText: '重启' }))) return;
-    const r = await api('/api/restart', 'POST', {});
-    document.getElementById('restartMsg').textContent = r.message || '正在重启…';
+    const msg = document.getElementById('restartMsg');
+    const button = document.getElementById('restartBtn');
+    button.disabled = true;
+    try {
+      const r = await api('/api/restart', 'POST', {});
+      if (!r?.restartScheduled) throw new Error(r?.error || '未能启动重启流程');
+      msg.textContent = '正在重启…';
+      msg.textContent = await waitForRestart(r.bridgePid) ? '桥接已重启' : '尚未确认重启，请检查桥接状态';
+    } catch (error) {
+      msg.textContent = error.message;
+    } finally {
+      button.disabled = false;
+    }
   });
 
   // 紧急关闭：与重启同组（都是破坏性动作），行为与原来一致：二次确认 → 回到 L0 → 刷新状态。
@@ -88,4 +96,69 @@ export function init() {
     msg.textContent = r.ok ? ('✅ 已投递到 DSH：' + r.sessionId) : ('❌ ' + (r.error || '失败'));
     msg.className = r.ok ? 'form-actions-status ok' : 'form-actions-status err';
   });
+}
+
+// 与日志分开展示。离开页面就清掉内容，不进入导出、搜索或持久缓存。
+function initOperatorReplies(host) {
+  const summary = host.querySelector('summary span');
+  const history = host.querySelector('ol');
+  let generation = 0;
+  let timer;
+  function reset(status) {
+    summary.textContent = status;
+    history.replaceChildren();
+  }
+  async function refresh(version) {
+    try {
+      const result = await api('/api/ops/operator-replies');
+      if (version !== generation) return;
+      if (!result.ok) throw Error();
+      const line = row => new Date(row.at).toLocaleTimeString() + ' · ' + row.role + '　' + row.text;
+      const rows = result.rows;
+      const latest = rows.length ? line(rows[0]) : '近 5 分钟暂无回应';
+      if (summary.textContent !== latest || history.childElementCount !== rows.length) {
+        summary.textContent = latest;
+        history.replaceChildren(...rows.map(row => {
+          const item = document.createElement('li');
+          item.textContent = line(row);
+          return item;
+        }));
+      }
+    } catch {
+      if (version === generation) reset('暂时无法读取');
+    }
+    if (version === generation) timer = setTimeout(() => refresh(version), 4000);
+  }
+  return {
+    open() { void refresh(++generation); },
+    leave() { ++generation; clearTimeout(timer); reset(''); host.open = false; },
+  };
+}
+
+function initLogs() {
+  const byId = id => document.getElementById(id);
+  const items = [
+    {id:'logs',label:'日志'}, {id:'conversations',label:'对话'}, {id:'actions',label:'运维操作'},
+  ];
+  byId('opsTabs').innerHTML = tabsHtml({items,label:'日志与运维'});
+  byId('opsLogs').innerHTML = cardHtml({body:
+    '<details id="opsReplies"><summary><strong>本地角色回应</strong>　<span></span></summary>' +
+    '<div class="meta">仅供操作者查看，不转发到聊天。内存中保留近 5 分钟的 12 条回应，不随日志导出。</div>' +
+    '<ol></ol></details><div id="opsReader"></div>'});
+  const replies = initOperatorReplies(byId('opsReplies'));
+  const conversations = initConversations(byId('opsConversations'));
+  const client = logClient();
+  const confirm = (title,message,confirmText)=>confirmBox({title,message,confirmText,danger:true});
+  const reader = logViewer(byId('opsReader'),{client,confirm});
+  const tabs = initTabs(byId('opsTabs'),{panelAttr:'data-ops-panel',onChange:update});
+  function update() {
+    reader.leave();
+    replies.leave();
+    conversations.leave();
+    if (getCurrentPage()!=='operations') return;
+    if (tabs.current()==='logs') { reader.open(); replies.open(); }
+    if (tabs.current()==='conversations') void conversations.open();
+  }
+  document.addEventListener('console:page-change',update);
+  update();
 }

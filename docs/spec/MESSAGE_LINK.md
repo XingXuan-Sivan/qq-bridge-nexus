@@ -73,11 +73,11 @@
 ### 3.3 回合
 
 ```jsonc
-{ "turnId": "m3x-1a2b", "key": "qq:group:903621673", "sessionId": "session-…",
+{ "turnId": "m3x-1a2b", "key": "qq:group:100000006", "sessionId": "session-…",
   "reason": "direct", "tier": "direct",
   "startedAt": 1795488853924, "endedAt": 1795488860321,
   "terminal": "replied",       // replied | silent | deferred | failed | unknown
-  "via": "turn/end",           // explicit | turn/end | lease | superseded
+  "via": "turn/end",           // explicit | turn/end | snapshot | retired | shutdown | superseded
   "steps": 2, "toolCalls": 3, "promptChars": 5340, "outboxMs": 412 }
 ```
 
@@ -112,9 +112,9 @@ B0 落地的字段到 `promptChars` 为止；`outboxMs` 在 B6 加（Outbox 存�
 
 | 文件 | 行 | 新增字段 |
 |---|---|---|
-| `state/turn-log.jsonl` | 每回合一行 | 见 §3.3 |
-| `state/scheduling.jsonl` | 每次投递/延后/排队/丢弃 | 投递：`queuedBecause: busy\|ambient-budget\|null`、`queueMs`、`batchSize`；另两种 `kind`：`queue`（`because:'busy'`，进暂存队列）与 `drop`（`because: disabled\|paused\|silenced\|backfill-too-old\|inbound:<INBOUND_DROP>`，一次请求被明确放弃） |
-| `state/prompt-budget.jsonl` | 每次唤醒 | `sessionId`、`total`、`blocks:[{id,owner,slot,status,mode,chars}]`（含合成块 `core-snapshot`） |
+| `state/logs/traces/turn-log.jsonl` | 每回合一行 | 见 §3.3 |
+| `scheduling` 事件 | 每次投递/延后/排队/丢弃 | 投递：`queuedBecause: busy\|ambient-budget\|null`、`queueMs`、`batchSize`；另两种 `kind`：`queue`（`because:'busy'`，进暂存队列）与 `drop`（`because: disabled\|paused\|silenced\|backfill-too-old\|inbound:<INBOUND_DROP>`，一次请求被明确放弃） |
+| `state/logs/traces/prompt-budget.jsonl` | 每次唤醒 | `sessionId`、`total`、`blocks:[{id,owner,slot,status,mode,chars}]`（含合成块 `core-snapshot`） |
 | `state/token-usage.jsonl` | 每 step 一行 | `turnId` |
 | `state/deferred-log.jsonl` | 每次 deferred | **未落地**：`deferred` 不写独立文件，定时器在内存（`st.deferredWake`），结局记在 `turn-log` 的 `terminal:'deferred'` |
 
@@ -123,8 +123,8 @@ B0 落地的字段到 `promptChars` 为止；`outboxMs` 在 B6 加（Outbox 存�
 | 模块 | 文件 | 职责 | 关键导出 |
 |---|---|---|---|
 | Inbox | `src/inbox/index.mjs` | 事件真源与游标 | `append` / `listSince` / `digest` / `cursor` / `advanceTo` / `stats` |
-| Dispatcher | `src/scheduling/dispatcher.mjs` | 何时唤醒、合批、预算、档位 | `plan` / `planBatch` |
-| 策略 | `src/scheduling/policy.mjs`（改） | 参数解析（新增 quiet 自适应、删 wait 相关） | `resolveSchedulingPolicy` / `batchLimits` |
+| 调度器 | `src/scheduling/scheduler.mjs` | 何时唤醒、合批、预算、档位、插入当前回合 | `createScheduler` / `windowDelay` / `steerDecision` |
+| 策略 | `src/scheduling/policy.mjs` | 参数解析与档位分类 | `resolveSchedulingConfig` / `tierOf` / `batchLimits` |
 | 合批 | `src/scheduling/batching.mjs`（改） | 两级窗口 | `batchDelayMs`（增 `resetOnAppend`） |
 | 预算 | `src/scheduling/pacing.mjs`（保留） | 双桶令牌 | `takeToken` / `refundToken` |
 | 游标分类 | `src/scheduling/cursor.mjs`（改） | 三态语义更新 | `classifyPendingWake` |
@@ -146,34 +146,33 @@ stats(): Array<{key: string, count: number, bytes: number}>
 
 约束：`listSince` 的第二参数早于 `deliveredSeq` 时**钳制**到 `deliveredSeq`（同一段不重复展示）；单次返回 ≤ `limit`（默认 50）条，超出给 digest 指针。
 
-### 4.2 Dispatcher
+### 4.2 调度器（scheduler）
 
 ```ts
-plan(input: {
-  key: string, now: number,
-  state: { busy: boolean, paused: boolean, silenced: boolean, deferred: Deferred | null, lastIncomingAt: number },
-  policy: Policy,                                // 只读能力位与参数
-  inbox: {pending: number, directed: boolean, lastAt: number, batchFrom: number, batchTo: number},
-}): {
-  action: 'wake' | 'defer',
-  tier: 'direct' | 'ambient',
-  dueAt: number,
-  reason: 'direct' | 'ambient' | 'resume' | 'followup' | 'probe',
-  batch: {from: number, to: number, count: number},
-  queuedBecause?: 'paused' | 'silenced' | 'busy' | 'batch',
-  waitMs: number
+createScheduler({ policy: (key) => Policy, ledger, takeBudget, openTurn, inject, alive, now?, rng?, setTimeout?, clearTimeout? }): {
+  inbound(key, {tier, reason, priority, seq, at, firstAt}): void   // 入站：按状态分派
+  retry(key, {at, reason, tier}): void                        // 到点重排
+  abort(key, {reason, retryAt}): void                         // 收回这一枪（节奏闸门 hold 用）
+  spoke(key, {at?, line?}): void                              // 开口成功
+  finished(key, {terminal, until?}): void                     // 回合收敛
+  sleep(key, {untilAt}): void                                 // 睡眠租约
+  suspend(key, {because}): void                               // 主动退场
+  forget(key): void                                           // 清态
+  snapshot(key): State                                        // 含 state：idle|delaying|opening|busy|observing|held|suspended
+  dispose(): void
 }
 ```
 
-决策顺序（固定，纯函数，可单测）：暂停 → 静默 → 回合在跑（`busy` → `defer` + `queuedBecause:'busy'`）→ 有 deferred 未到期（`directed` 则穿透）→ 合批窗口未到（`queuedBecause:'batch'`）→ 唤醒。预算不在这里判：投递口才扣令牌，ambient 打空降级为搭车（`queuedBecause:'ambient-budget'`），direct 打空照投并记 `directOverflow`。
+每个会话拥有一个主状态，静默截止和执行任务的到期点独立，由核心统一计时。普通唤醒、段内续谈与在途追加共用取数和装配链。消息处理顺序及回执约束见[调度规格](SCHEDULING_SPEC.md)。
+
+窗口（`windowDelay`）、预算换算（`pacing.mjs`）、触发分类（`policy.mjs` / `heat.mjs`）仍是纯函数，状态机只做分派；回归分别在 `scripts/test-scheduling-engine.mjs` 与 `scripts/test-scheduling.mjs`。
 
 ### 4.3 Turn
 
 ```ts
 open(key, {reason, tier, snapshotSeq}): Turn
 finish(turn, {terminal: 'silent'|'deferred'|'failed', readThroughSeq?, until?, onEvent?}): void
-settle(turn, via: 'turn/end'|'timeout'): void   // 已交付过消息 → replied；否则 unknown
-sweep(now): void                                 // 定时收敛超时会话
+settle(turn, via: 'turn/end'|'snapshot'|'retired'|'superseded'|'shutdown'): void   // 已交付过消息 → replied；否则 unknown
 ```
 
 ### 4.4 Outbox
@@ -239,11 +238,12 @@ stats(): {chains: number, queued: number, failed: number}
 
 | 路径 | 触发 | 结果 |
 |---|---|---|
-| ① 显式 | `turn_finish` | 按声明执行（silent / deferred / failed），推进 `readThroughSeq` |
-| ② 回合结束 | 观测 `turn/end` | 已交付 → `replied`；未交付 → `unknown`（不推进游标，按 direct 再唤醒一次，限一次） |
-| ③ 无活动/超时 | 空闲 45s（有工具在飞时 120s），或总时长 > 300s | 同 ②，并记 `turn/timeout` |
+| ① 显式 | `turn_finish` | 记录表态并推进已读水位 |
+| ② 回合结束 | 执行体发出结束事件 | 按实际结果记录发言、沉默或失败 |
+| ③ 重连核对 | 快照确认同一会话、同一编号的回合已结束 | 关闭旧回合，不重放历史回复 |
+| ④ 会话作废 | 重置、退役或关闭 | 释放旧回合，不触发续谈 |
 
-③ 的两档窗口是刻意的：一条 `pwsh` 跑一两分钟、一次大文件上传、一次慢查询都属于正常回合，用同一个 45 秒窗口去卡会把「工具还在跑」误判成「回合死了」，模型随后交回的去向就会撞上「没有在途回合」（409），这一轮说的话也白说。工具起止事件（`tool/start` 置位、`tool/end` 清位）负责在 45s / 120s 之间切换，硬上限 300s 不受影响。
+执行时长不参与收尾判定，详见[回合生命周期](../guides/SCHEDULING_CONVERSATION.md#回合如何结束)。
 
 ### 5.4 deferred
 
@@ -251,7 +251,7 @@ stats(): {chains: number, queued: number, failed: number}
 
 ### 5.5 崩溃与重启
 
-- Inbox 是唯一真源：重启后从 `deliveredSeq` 续投；未完成回合按 `unknown` 收敛（`via:'timeout'`）。
+- Inbox 是唯一真源：重启后从 `deliveredSeq` 续投；重连后按执行体快照核对在途回合。
 - `deferred` 不落独立文件：定时器在内存（`st.deferredWake`），重启后按未读重判；结局记在 `turn-log` 的 `terminal:'deferred'`。
 
 ### 5.6 并发与限流
@@ -266,17 +266,12 @@ stats(): {chains: number, queued: number, failed: number}
 
 - 频次 3 秒一次、一次最多 5 条（再多让模型自己看快照）；
 - 注入只是「提前看见」，原有排队原因照旧保留：模型没接住时，回合结束后的三态判定会再兜一次，不丢消息；
-- 注入成功写 `scheduling.jsonl` 的 `kind:'inject'`（`ok`/`count`），失败也写一行（`ok:false` + `error`），不静默；
-- 注入会让本回合的静默窗口重新计时（`turns.touch`），但硬上限不变。
+- 注入成功写 `scheduling` 事件 的 `kind:'inject'`（`ok`/`count`），失败也写一行（`ok:false` + `error`），不静默；
+- 注入更新活动时间，不参与回合收尾判定。
 
-### 5.7 回合占用与出站许可
+### 5.7 回合占用与投递回执
 
-回合收敛只负责把这一轮记成结论（`replied`/`silent`/`deferred`），不负责撤掉平台侧已发出的出站许可。
-显式收尾与 `turn/end` 会撤许可，但**撤之前要等这个会话的出站队列排空**（`outbox.whenIdle()`）：
-分条投递是后台跑的（句柄先还给模型，条间 0.8–6 秒），回合往往在最后一条之前就收尾了；
-立刻撤会让第 2 条起在 `captureSendGuard` 处拿 `no_grant`，整条方案失败、只剩第一句。
-`inactivity`/`deadline` 这两种兜底超时**不撤**：超时说明这一轮没有活动，不等于平台那一轮已经结束。
-残留许可由平台 `turn-end`（同样等队列排空）或准入自己的 TTL 收走。
+回合收尾释放调度占用，已受理的计划继续按会话顺序执行。平台接收后逐步记账，部分成功只能续发未成功的步骤。查询、重启恢复和未知结果处理见 [准入与投递](./SESSION_ADMISSION.md)。
 
 ## 6. 提示词规格（块表）
 
@@ -317,7 +312,7 @@ stats(): {chains: number, queued: number, failed: number}
 | 旧 | 新 | 处理 |
 |---|---|---|
 | `behavior.wait.*` | `behavior.deferred.{minQuietMs,maxQuietMs,enabled}` | 迁移脚本删旧键；读取端只认新键 |
-| `state/session-runtime.json` 的 `preSleepWait*` / `wakeOverflow` / `pendingAmbient` | — | 迁移脚本删除（白名单在 `src/bridge.js:13792-13811`） |
+| `state/session-runtime.json` 的 `preSleepWait*` / `wakeOverflow` / `pendingAmbient` | — | 迁移脚本删除（白名单在 `src/bridge-runtime.js-13811`） |
 | `platform.yml` 的 `prompt.active: prompt.md` | `mechanics.md` | 迁移脚本改写（或手改，B5 内一次性） |
 | `behavior.prompt: behavior.md` | `style.md` | 同上 |
 | `pendingWakeReasons` / `pendingBatch` 等运行态 | Inbox + Dispatcher 状态 | 不迁移（重启即空） |
@@ -330,22 +325,22 @@ stats(): {chains: number, queued: number, failed: number}
 
 | # | 删除对象 | 位置 |
 |---|---|---|
-| 1 | `POST /api/socialV2/wait` 路由与 `activeWaits` 租约、429 分支 | `src/bridge.js`（等待处理器整段） |
-| 2 | `preSleepWait*` 状态、`preSleepWaitBlockedV2`、`preSleepWaitMs` 五处兜底 | `src/bridge.js` |
-| 3 | `preSleepText` / `replyText` / `【回复检查】` 话术 | `src/bridge.js` 提示词上下文构造 |
+| 1 | `POST /api/socialV2/wait` 路由与 `activeWaits` 租约、429 分支 | `src/bridge-runtime.js`（等待处理器整段） |
+| 2 | `preSleepWait*` 状态、`preSleepWaitBlockedV2`、`preSleepWaitMs` 五处兜底 | `src/bridge-runtime.js` |
+| 3 | `preSleepText` / `replyText` / `【回复检查】` 话术 | `src/bridge-runtime.js` 提示词上下文构造 |
 | 4 | wait / mark_read / set_wake_config 的口头契约 | `src/mcp-snowluma-safe.js` 工具描述、`src/tools/catalog.mjs` |
 | 5 | `conversation_state` 的 `mark_read` / `set_wake_config` op | 同上 |
-| 6 | 全局 `sendChain` 单链 | `src/bridge.js` 出站 |
-| 7 | `/api/media/send` 同步上传 | `src/bridge.js` + `src/mcp-media.js` |
-| 8 | `pendingWakeKeys` / `busyReasonV2` 忙等语义 | `src/bridge.js` 唤醒入口 |
-| 9 | `overflow` 的「丢唤醒 + 让模型补读」分支 | `src/scheduling/cursor.mjs`、`src/bridge.js` 快照 |
-| 10 | 详情页 60s 轮询触发的 `/permission` 注入 | `src/bridge.js` 会话详情 payload、`src/agent-side/adapters/dsh/port.mjs` |
+| 6 | 全局 `sendChain` 单链 | `src/bridge-runtime.js` 出站 |
+| 7 | `media` 按需读取或生成，`say` 统一排队发送 | `src/actions/groups/media.mjs`、`src/media/operations.mjs` |
+| 8 | `pendingWakeKeys` / `busyReasonV2` 忙等语义 | `src/bridge-runtime.js` 唤醒入口 |
+| 9 | `overflow` 的「丢唤醒 + 让模型补读」分支 | `src/scheduling/cursor.mjs`、`src/bridge-runtime.js` 快照 |
+| 10 | 详情页 60s 轮询触发的 `/permission` 注入 | `src/bridge-runtime.js` 会话详情 payload、`src/agent-side/adapters/dsh/port.mjs` |
 | 11 | `MESSAGE_PACING.md` 与新契约冲突的段落 | 文档 |
 | 12 | `behavior.wait` 段与 `state/session-runtime.json` 旧字段 | `src/session/behavior.mjs`、迁移脚本 |
 | 13 | `prompt.md` 的 `boot` 段 | `profiles/platforms/qq/` |
 | 14 | `behavior.md` 的等待段 | 同上 |
 | 15 | 核心侧中文 `【` 字面量 91 处 | `src/**`（清单见设计 §12.3） |
-| 16 | `EXPLICIT_END_RE` | `src/bridge.js` → `lexicon.yml` |
+| 16 | `EXPLICIT_END_RE` | `src/bridge-runtime.js` → `lexicon.yml` |
 | 17 | `prompt.md` / `behavior.md` 文件名与读取路径 | 附录 B |
 
 ## 10. 测试计划
@@ -353,7 +348,7 @@ stats(): {chains: number, queued: number, failed: number}
 | 类型 | 脚本 | 覆盖 |
 |---|---|---|
 | 单元 | `test-inbox.mjs` | seq、digest、容量、重启不回退 |
-| 单元 | `test-dispatcher.mjs` | 决策表：忙/预算/合批/deferred/穿透 |
+| 单元 | `test-scheduling-engine.mjs` / `test-scheduling.mjs` | 状态机：忙/预算/合批/held；纯函数：窗口、桶、游标 |
 | 单元 | `test-turn-contract.mjs` | 三种终态、turn/end 丢失、deferred 取消 |
 | 单元 | `test-outbox.mjs` | 分链、顺序、重试幂等、失败隔离 |
 | 契约 | `test-agent-port-tck.mjs`（既有） | 端口契约不被破坏 |
@@ -369,8 +364,8 @@ stats(): {chains: number, queued: number, failed: number}
 | wait 类调用 | 203 / 42 turns | 0 | 工具台账 |
 | step / turn（纯聊天） | p50 6 | ≤ 2 | `turn-log` |
 | 回合墙钟 | p50 326s | ≤ 25s | `turn-log` |
-| 入站→投递 p90 | 37.8s（含 8 样本） | direct ≤ 5s、ambient ≤ 60s | `scheduling.jsonl` + 归因 |
-| 未展示消息 | 775 / 24h | 0 | `scheduling.jsonl` |
+| 入站→投递 p90 | 37.8s（含 8 样本） | direct ≤ 5s、ambient ≤ 60s | `scheduling` 事件 + 归因 |
+| 未展示消息 | 775 / 24h | 0 | `scheduling` 事件 |
 | 稳态 prompt | 5k–11k | ≤ 4k | `prompt-budget.jsonl`（按块） |
 | cache miss / turn | 15.9k | ≤ 8k | `token-usage.jsonl` |
 | 机制说明占比 | 36% | ≤ 10% | 块字符统计 |
@@ -398,7 +393,7 @@ stats(): {chains: number, queued: number, failed: number}
 
 **核对方式**：设计文档每条主张回代码找落点，不靠记忆。入站链路与平台提示词两条分别做了行号级盘点（结果见附录 A / B），调度内核、工具目录、行为参数、平台声明逐个读过。
 
-**核对通过**：入站入口是 WebSocket 回调（`src/bridge.js:17805-17921`）而非 HTTP；落库只有 `appendSocialV2Message`（`15168`），seq = `lastUnreadSeq + 1`（`15194`）；唤醒决策链 `wakeOf`(`15408`) → `scheduleWakeV2`(`16273`) → `sendWakePromptV2`(`15935`) → `deliverPromptNow`(`14446`)，与设计描述一致；合批与双桶参数在 `src/scheduling/policy.mjs:35-48`；工具面确实是 `src/tools/catalog.mjs` 的 8 组；平台侧文件与读取点全部可定位。
+**核对通过**：入站入口是 WebSocket 回调（`src/bridge-runtime.js-17921`）而非 HTTP；落库只有 `appendSocialV2Message`（`15168`），seq = `lastUnreadSeq + 1`（`15194`）；唤醒决策链 `wakeOf`(`15408`) → `scheduleWakeV2`(`16273`) → `sendWakePromptV2`(`15935`) → `deliverPromptNow`(`14446`)，与设计描述一致；合批与双桶参数在 `src/scheduling/policy.mjs:35-48`；工具面确实是 `src/tools/catalog.mjs` 的 8 组；平台侧文件与读取点全部可定位。
 
 **复核中发现并已修正的四处**：
 
@@ -413,7 +408,7 @@ stats(): {chains: number, queued: number, failed: number}
 
 ## 附录 B：改名与删层的波及清单（B5 逐条勾）
 
-### B.1 接口层 `src/bridge.js`
+### B.1 接口层 `src/bridge-runtime.js`
 
 | 位置 | 现状 | 目标 |
 |---|---|---|
@@ -479,8 +474,7 @@ stats(): {chains: number, queued: number, failed: number}
 | 位置 | 现状 | 目标 |
 |---|---|---|
 | `scripts/test-platform-prompt.mjs:15,40-67` | 读 `prompt.md`；断言 7 个 boot 标题、`section=ondemand` 出现在 boot（`:57`）、`prompt.default.md === prompt.md`（`:67`） | 去掉 boot 断言，改断 resident + ondemand；保留副本逐字一致 |
-| `scripts/test-voice-system.mjs:177-179` | 读 `prompt.md`，断言含 `op=send_voice` / `op=list_voices` | 工具用法移核心后，改断言「平台侧不出现 op=」 |
-| `scripts/test-voice.mjs:208-212` | 同上 | 同上 |
+| `scripts/test-media-operations.mjs` | 媒体操作与出站权限 | 验证授权、生成与发送相互独立 |
 | `scripts/test-passthrough-plan.mjs:19` | 夹具写 `prompt.md` | 夹具换 `mechanics.md` |
 | `scripts/test-platform-registry.mjs:52` | 断言 `qq.assets.prompt.active` | 不变（读 yml） |
 | `scripts/check-profiles.mjs:74-87,89-107`（`:103`） | 校验 `behavior.prompt` 文件存在、`prompt.active/default` 存在且 `parsePlatformPrompt().segmented === true` | 段数改 2；新增 `mechanics.md` / `style.md` 存在性 |
@@ -493,55 +487,57 @@ stats(): {chains: number, queued: number, failed: number}
 
 ## 附录 A：现状坐标索引（改造插入点）
 
+> 定位以每行引用的符号/代码片段为准（搜那一段就能找到当前位置）；行号只是写这份索引时的提示，`src/**` 一改就会漂。
+
 ### A.1 入站
 
 | 位置 | 现在做什么 | 目标 |
 |---|---|---|
-| `src/bridge.js:17805-17809` | `new SnowLumaWebSocketClient({ url: cfg.userPlatform.wsUrl, accessToken, reconnect: true })` | 不改（网关层） |
-| `src/bridge.js:17863` | `configureUserPlatformInbound(() => bot)` | 不改 |
-| `src/bridge.js:17887-17921` | 每实例 `createInboundPipeline({ origin, admit, resolve, deliver, onDrop })` | `deliver` 里追加 `inbox.append` |
+| `src/bridge-runtime.js-17809` | `new SnowLumaWebSocketClient({ url: cfg.userPlatform.wsUrl, accessToken, reconnect: true })` | 不改（网关层） |
+| `src/bridge-runtime.js` | `configureUserPlatformInbound(() => bot)` | 不改 |
+| `src/bridge-runtime.js-17921` | 每实例 `createInboundPipeline({ origin, admit, resolve, deliver, onDrop })` | `deliver` 里追加 `inbox.append` |
 | `src/user-side/inbound.mjs:68-107` | 管线四段：`validateUnifiedEvent`(:70) → `admit`(:77-81) → `resolve`(:86-93) → `deliver`(:99)；丢弃码 `INBOUND_DROP`(:21-26) | B1 只加第 5 段 `record`（影子写 Inbox） |
 | `src/user-side/adapters/qq/inbound.mjs:376-475` | `connectOneBot`：`accept`(:400-418) 剔除自发(:403)、`oneBotToUnified`(:406) | 在这里产出 `directed` 与语义段 |
-| `src/bridge.js:17911-17913` | `notice` → `handleNoticeEvent`，其余 → `handleIncoming` | `notice` 转为 Inbox 的 `presence` / `reaction` 事件 |
-| `src/bridge.js:16893-16902`、`:16910` | `handleIncoming` = `withAddress` + `trackIngestV2` → `handleIncomingImpl`；去重 `:16919-16920`（`seenMsgIds`） | 保持去重，事件写 Inbox |
+| `src/bridge-runtime.js-17913` | `notice` → `handleNoticeEvent`，其余 → `handleIncoming` | `notice` 转为 Inbox 的 `presence` / `reaction` 事件 |
+| `src/bridge-runtime.js-16902`、`:16910` | `handleIncoming` = `withAddress` + `trackIngestV2` → `handleIncomingImpl`；去重 `:16919-16920`（`seenMsgIds`） | 保持去重，事件写 Inbox |
 
 ### A.2 落库与游标
 
 | 位置 | 现在做什么 |
 |---|---|
-| `src/bridge.js:310` | `SESSION_RUNTIME_FILE = state/session-runtime.json` |
-| `src/bridge.js:15168` | 唯一落库函数 `appendSocialV2Message(key, sender, textContent, plainContent, quoteTargetIsSelf, messageId, media=[], userId=null, forwardIds=[], extra={})` |
-| `src/bridge.js:15194` / `:15220` | `seq: (st.lastUnreadSeq \|\| 0) + 1`；写后 `st.lastUnreadSeq = msg.seq` |
-| `src/bridge.js:15193-15219` | 消息字段：`seq/messageId/sender/senderId/userId/botRole/groupRole/text/plain/tail/quoteTargetIsSelf/direct/isSelf/media/hasMedia/forwardIds/hasForward/time/backfill` |
-| `src/bridge.js:15170-15171`、`:15225-15228` | 环形上限：`recentMessages` 100、`unread` 30；落盘再截 200 / 100（`:13793-13794`） |
-| `src/bridge.js:13358-13369` | `trimUnreadV2` 把挤出的消息交给 `noteOverflow`（`src/scheduling/cursor.mjs:22-32`） |
-| `src/bridge.js:13778-13813` | `saveSocialV2State()`：顶层 `{paused, conversations}`，白名单 `:13792-13811`，`atomicWriteJson` |
-| `src/bridge.js:15235-15275`、`:15277-15299`、`:17287-17304` | 同构落库：poke、自己发出的消息、notice |
+| `src/bridge-runtime.js` | `SESSION_RUNTIME_FILE = state/session-runtime.json` |
+| `src/bridge-runtime.js` | 唯一落库函数 `appendSocialV2Message(key, sender, textContent, plainContent, quoteTargetIsSelf, messageId, media=[], userId=null, forwardIds=[], extra={})` |
+| `src/bridge-runtime.js` / `:15220` | `seq: (st.lastUnreadSeq \|\| 0) + 1`；写后 `st.lastUnreadSeq = msg.seq` |
+| `src/bridge-runtime.js-15219` | 消息字段：`seq/messageId/sender/senderId/userId/botRole/groupRole/text/plain/tail/quoteTargetIsSelf/direct/isSelf/media/hasMedia/forwardIds/hasForward/time/backfill` |
+| `src/bridge-runtime.js-15171`、`:15225-15228` | 环形上限：`recentMessages` 100、`unread` 30；落盘再截 200 / 100（`:13793-13794`） |
+| `src/bridge-runtime.js-13369` | `trimUnreadV2` 把挤出的消息交给 `noteOverflow`（`src/scheduling/cursor.mjs:22-32`） |
+| `src/bridge-runtime.js-13813` | `saveSocialV2State()`：顶层 `{paused, conversations}`，白名单 `:13792-13811`，`atomicWriteJson` |
+| `src/bridge-runtime.js-15275`、`:15277-15299`、`:17287-17304` | 同构落库：poke、自己发出的消息、notice |
 
 ### A.3 唤醒决策
 
 | 位置 | 现在做什么 | 目标 |
 |---|---|---|
-| `src/bridge.js:17151-17194` | 唯一入站管道：标 direct → 写未读 → `wakeOf` → `scheduleWakeV2`；否则 `noteBacklogArrivalV2` / `scheduleWakeV2('backlog')` | 改由 Dispatcher 决定 |
+| `src/bridge-runtime.js-17194` | 唯一入站管道：标 direct → 写未读 → `wakeOf` → `scheduleWakeV2`；否则 `noteBacklogArrivalV2` / `scheduleWakeV2('backlog')` | 改由 Dispatcher 决定 |
 | `src/session/admission.mjs:55-62` | `classifyDirect` → `private/at/quote/keyword`（调用点 `:17157-17164`） | 产出 `directed` 布尔存 Inbox |
-| `src/bridge.js:15408-15433` | `wakeOf(behavior, st, event)`：`private → anyMessage → atMention → quote → nameMention → keyword: → question → speaker: → probability` | 触发面保留，判定归 Dispatcher |
-| `src/bridge.js:16273-16351` | `scheduleWakeV2`：合并窗口、`merged`、`tighterTier`、`batchLimits`+`batchDelayMs`、`pendingWakeBatch`、定时器 | 由 `Dispatcher.plan` 取代 |
+| `src/bridge-runtime.js-15433` | `wakeOf(behavior, st, event)`：`private → anyMessage → atMention → quote → nameMention → keyword: → question → speaker: → probability` | 触发面保留，判定归 Dispatcher |
+| `src/bridge-runtime.js-16351` | `scheduleWakeV2`：合并窗口、`merged`、`tighterTier`、`batchLimits`+`batchDelayMs`、`pendingWakeBatch`、定时器 | 由 `Dispatcher.plan` 取代 |
 | `src/scheduling/batching.mjs:30-41`、`:47-49` | `batchDelayMs`（首条 `base`，其后 `max(base, 0.8×gap)`，硬顶 `maxWaitMs`）；`tighterTier` | 增 `resetOnAppend`（窗口内追加重置 quiet） |
 | `src/scheduling/policy.mjs:9`、`:16`、`:24-29`、`:35-48`、`:106-108` | 原因集合、`tierOf`、`DEFAULT_POLICY`、`batchLimits` | 删 wait 相关；增 `quiet` 自适应与 `deferred` 参数 |
 | `src/scheduling/pacing.mjs:68-103` | `takeToken` / `refundToken` 双桶 | 保留 |
-| `src/bridge.js:15935-16083` | `sendWakePromptV2`：静默闸门 → roleRefresh 跳过 → 忙则暂存 → 预算 → 清定时器 → `deliverPrompt` → 失败退 token | 静默/预算/忙判定移入 Dispatcher；`preSleep*` 全删 |
-| `src/bridge.js:15990-16008` | `scheduleFollowupV2`（30s、问号 ×1.5、15s 内自发 ≥3 ×1.3） | 保留，`reason` 就是 `followup`（自己刚说过话回来看看），参数走 `pacing` |
-| `src/bridge.js:16145-16166`、`:3761` | `isConversationBusyV2` + `TURN_BUSY_LEASE_MS`（15 分钟） | 改读 Turn 状态 |
-| `src/bridge.js:13432-13465` | backlog 计数与 `fireBacklogWakeV2` | 归 Dispatcher 的 `backlog` 规则 |
-| `src/bridge.js:13467-13490`、`:13577-13591`、`:16437-16477` | 潜水配置、`ensureWakeableV2`、睡眠定时器 | 保留睡眠租约，删 `preSleepWait` 相关判定 |
-| `src/bridge.js:14674-14710` | 每会话串行队列 `promptQueues` → `processPromptQueue` → `deliverPromptNow` | 由 `Turn.open` 取代排队语义 |
+| `src/bridge-runtime.js-16083` | `sendWakePromptV2`：静默闸门 → roleRefresh 跳过 → 忙则暂存 → 预算 → 清定时器 → `deliverPrompt` → 失败退 token | 静默/预算/忙判定移入 Dispatcher；`preSleep*` 全删 |
+| `src/bridge-runtime.js-16008` | `scheduleFollowupV2`（30s、问号 ×1.5、15s 内自发 ≥3 ×1.3） | 保留，`reason` 就是 `followup`（自己刚说过话回来看看），参数走 `pacing` |
+| `src/bridge-runtime.js-16166`、`:3761` | `isConversationBusyV2` + `TURN_BUSY_LEASE_MS`（15 分钟） | 改读 Turn 状态 |
+| `src/bridge-runtime.js-13465` | backlog 计数与 `fireBacklogWakeV2` | 归 Dispatcher 的 `backlog` 规则 |
+| `src/bridge-runtime.js-13490`、`:13577-13591`、`:16437-16477` | 潜水配置、`ensureWakeableV2`、睡眠定时器 | 保留睡眠租约，删 `preSleepWait` 相关判定 |
+| `src/bridge-runtime.js-14710` | 每会话串行队列 `promptQueues` → `processPromptQueue` → `deliverPromptNow` | 由 `Turn.open` 取代排队语义 |
 
-### A.4 `deliverPromptNow`（`src/bridge.js:14446-14670`）与目标归属
+### A.4 `deliverPromptNow`（`src/bridge-runtime.js-14670`）与目标归属
 
 | 步 | 现状 | 目标 |
 |---|---|---|
 | 1-2 | `wakeBlocked()` / `agentReady` → `recordOfflineWake` | 保留 |
-| 3-4 | `openTurn` 签发许可；`paceVerdict` hold → 改期 | 归 `Turn.open` |
+| 3-4 | `openTurn` 判断唤醒，`paceVerdict` 可改期 | 归调度层 |
 | 5-7 | `ensureSession` → `healArchivedSessionV2` → 再判 `wakeBlocked` | 保留（自愈已在 `934fce6`） |
 | 8 | `settleIngestV2`（`REPLY_INGEST_WAIT_MS = 4000`） | 保留为 Inbox 落盘等待 |
 | 9-12 | `personaWarm`/`memoryWarm` → `blockPlan` → `renderProfileSync('wake')` | 归 §6 块表 |
@@ -553,7 +549,7 @@ stats(): {chains: number, queued: number, failed: number}
 
 ### A.5 运行态（`state/session-runtime.json`）
 
-- 顶层：`{ paused, conversations }`（`src/bridge.js:13780`）。
+- 顶层：`{ paused, conversations }`（`src/bridge-runtime.js`）。
 - `conversations[key]` 白名单字段（`:13792-13811`）：`recentMessages`、`unread`、`lastUnreadSeq`、`lastReadThroughSeq`、`lastWakeReason`、`lastIncomingAt`、`lastAiReplyAt`、`lastActionAt`、`agentToken`、`bootstrapSent`、`backlogSinceWake`、`sendTimes`、`stickerCollectTimes`、`preSleepWaitSatisfiedAt`、`preSleepWaitObservedAt`、`preSleepWaitAccumMs`、`pace`、`seenForwardIds`。
 - 只存内存（重启清零）：`wakeConfig`、`wakePacing`、`pendingWakeTimer`、`pendingWakeBatch`、`pendingWakeReason`、`pendingWakeReasons`、`pendingWakeOperator`、`ambientRetryTimer`、`pendingAmbient`、`wakeOverflow`、`wakeMergedCount`、`wakeDirectOverflow`、`sleepTimer`、`replyCheckTimer`、`backlogTimer`、`idleTimer`、`modelSeenSeqs`。
 - 例外：`wakeConfig` / `wakePacing` 落会话档案的 `profile.wake`（`:13789`），重启不清零。
@@ -562,9 +558,9 @@ stats(): {chains: number, queued: number, failed: number}
 
 | 分支 | 位置 | 状态字段 |
 |---|---|---|
-| 重复 messageId | `src/bridge.js:16919-16920` | `seenMsgIds` |
+| 重复 messageId | `src/bridge-runtime.js-16920` | `seenMsgIds` |
 | 空正文且非引用自己 | `:17001` | — |
-| 插件过滤 `{drop}` | `:17014-17038` | `plugins.filterInbound` |
+| 插件过滤 `{drop}` | `src/bridge-runtime.js` | `plugins.dispatchInboundFilter` |
 | 定时静默不唤醒 | `:17074-17092` | `silenceMissedDirect` |
 | 手动静默 | `:17095-17107`、`:16281-16288`、`:15944-15950`、`:15957-15964` | `manualSilenceMissedDirect` |
 | 全局暂停 | `:17172-17175` | `socialV2.paused` |

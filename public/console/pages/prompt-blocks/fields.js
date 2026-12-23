@@ -1,68 +1,40 @@
-// 注入块页的字段规格：全部走 renderFields，页面只提供宿主。
-// 表格与预览输出是动态内容，用 custom 字段挂一个空壳，由 page.js 填。
+// 提示词结构页的字段规格：全部走 renderFields，页面只提供宿主。
+// 表格与预览输出是动态内容，用 custom 字段挂空壳，由 page.js 填。
 
 export const PROMPT_BLOCK_FIELDS = {
-  summary: [
-    { name: 'pbSummary', type: 'custom', span: 2, html: '<div class="row" id="pbSummaryRow"><span class="meta">加载中…</span></div>' },
-  ],
   limits: [
     {
-      name: 'pbTotalLimit',
-      type: 'number',
+      name: 'pbTotalWarn',
+      type: 'number', min: 1000, max: 100000, required: true,
       label: '总量告警阈值',
       unit: '字',
-      hint: '整段唤醒提示词超过它就写一条告警日志（同一会话每小时最多一条），不裁任何块；0 = 不告警。',
-      value: 0,
+      hint: '超出时仅告警。范围 1000–100000 字。',
+      value: 20000,
     },
     {
-      name: 'pbBlockLimit',
-      type: 'number',
-      label: '单块默认上限',
+      name: 'pbPersonaInjectChars',
+      type: 'number', min: 1000, max: 20000, required: true,
+      label: '人格卡注入上限',
       unit: '字',
-      hint: '只对「没有单独配过上限」的内置块生效；0 = 不限。',
-      value: 0,
+      hint: '系统和消息中的人格正文共用此上限，范围 1000–20000 字。',
+      value: 8000,
     },
-    { name: 'pbSaveMsg', type: 'custom', span: 2, html: '<div class="meta" id="pbSaveMsg" role="status"></div>' },
   ],
-  delivery: [
+  folding: [
     {
-      name: 'pbDeliveryPlatform',
-      type: 'select',
-      label: '平台机制说明投递',
-      options: [
-        { value: 'auto', label: '按会话复用（auto）' },
-        { value: 'full', label: '每轮全量（full）' },
-      ],
-      value: 'auto',
-      hint: 'auto：第一次给全文，之后每次唤醒只给一行引用与取用方式；full：每轮都给全文，不再复用。',
-    },
-    {
-      name: 'pbDeliveryBehavior',
-      type: 'select',
-      label: '行为提示词注入',
-      options: [
-        { value: 'auto', label: '按会话复用（auto）' },
-        { value: 'full', label: '每轮全量（full）' },
-        { value: 'off', label: '不注入（off）' },
-      ],
-      value: 'auto',
-      hint: '与平台机制说明同一套复用规则；off 后行为约束完全不出现在提示词里。',
-    },
-    {
-      name: 'pbDeliveryRefreshWakes',
-      type: 'number',
-      label: '强刷窗口（唤醒次数）',
+      name: 'pbRefreshWakes',
+      type: 'number', min: 1, max: 10000, required: true,
+      label: '强制全文窗口',
       unit: '次',
-      hint: '距上次全文投递超过这么多次唤醒，下一次强制给全文。',
+      hint: '平台规则通过消息投递时，普通唤醒和独立续谈共同计数，到期后下一次补回全文。',
       value: 30,
     },
     {
-      name: 'pbDeliveryRefreshHours',
-      type: 'number',
-      label: '强刷窗口（小时）',
-      unit: '小时',
-      hint: '距上次全文投递超过这么多小时，下一次强制给全文；两个窗口谁先到算谁。',
-      value: 12,
+      name: 'pbAutoFold',
+      type: 'switch',
+      label: '自动折叠',
+      hint: '仅影响消息中的自动折叠节点。',
+      checked: true,
     },
   ],
   table: [
@@ -77,7 +49,7 @@ export const PROMPT_BLOCK_FIELDS = {
       options: [
         { value: 'wake', label: '唤醒（wake）' },
         { value: 'context', label: '前置上下文（context）' },
-        { value: 'continuity', label: '段内续谈（continuity）' },
+        { value: 'continuity', label: '独立续谈（continuity）' },
       ],
       value: 'wake',
     },
@@ -89,7 +61,9 @@ export const PROMPT_BLOCK_FIELDS = {
         { value: 'atMention', label: '@ / 引用（atMention）' },
         { value: 'question', label: '被提问（question）' },
         { value: 'private', label: '私聊（private）' },
-        { value: 'proactiveCheck', label: '主动检查（proactiveCheck）' },
+        { value: 'proactive', label: '主动开话题（proactive）' },
+        { value: 'idle', label: '冷场试探（idle）' },
+        { value: 'resume', label: '约定回看（resume）' },
         { value: 'followup', label: '回合收尾回看（followup）' },
         { value: 'timeout', label: '潜水到期（timeout）' },
         { value: 'memberJoin:member_start', label: '新人入群（memberJoin）' },

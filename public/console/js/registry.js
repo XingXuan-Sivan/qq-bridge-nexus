@@ -81,10 +81,14 @@ export function platformOfId(id, side = 'user') {
   return meta.platforms.find((item) => item.side === side && item.id === key) ?? null;
 }
 
+// 桥接内部的会话平台不来自 platform.yml，登记表里查不到；只在这里补它们的显示名。
+const INTERNAL_PLATFORM_LABELS = Object.freeze({ plugin: '插件' });
+
 /** 平台显示名：登记过就用它的 label，否则原样回 id（数据里出现但已下线的平台也能显示）。 */
 export function platformLabel(id, side = 'user') {
   const platform = platformOfId(id, side);
-  return platform?.label || String(id ?? '').trim();
+  const key = String(id ?? '').trim().toLowerCase();
+  return platform?.label || INTERNAL_PLATFORM_LABELS[key] || String(id ?? '').trim();
 }
 
 // 模型目录：`declared` 是平台的静态声明（随注册表一起带回，不用再问），`live` 要现问对端。

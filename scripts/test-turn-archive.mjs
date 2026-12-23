@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -53,9 +54,9 @@ test('提示词指标：同类别的块字数相加，空块记进 omitted', () 
     { tag: 'identity', chars: 10, status: 'injected' },
     { tag: 'identity', chars: 5, status: 'injected' },
     { tag: 'memory', chars: 0, status: 'empty' },
-    { tag: 'style', chars: 100, status: 'collapsed' },
-    { tag: 'mechanics', chars: 200, status: 'truncated' },
-  ], { style: { mode: 'ref' }, mechanics: { mode: 'full' } });
+    { id: 'style', tag: 'style', chars: 100, status: 'ref', mode: 'ref' },
+    { id: 'mechanics', tag: 'mechanics', chars: 200, status: 'truncated', mode: 'full' },
+  ]);
   assert.equal(prompt.tags.identity, 15);
   assert.deepEqual(prompt.collapsed, ['style']);
   assert.deepEqual(prompt.truncated, ['mechanics']);
@@ -71,7 +72,6 @@ test('台账：一个回合一行，字段齐、且不含正文', () => {
     turn: { turnId: 't1', key: 'qq:group:1', reason: 'atMention', terminal: 'replied', via: 'explicit', steps: 3, toolCalls: 2, promptChars: 900 },
     replyTexts: ['在的', '刚看到'],
     promptBlocks: [{ tag: 'style', chars: 300, status: 'injected' }],
-    blockPlan: { style: { mode: 'full' } },
   });
   const rows = fs.readFileSync(file, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
   assert.equal(rows.length, 1);
@@ -113,4 +113,60 @@ test('台账：写盘失败只报错，不抛给调用方', () => {
   const archive = createTurnArchive({ file, onError: (error) => errors.push(error) });
   assert.doesNotThrow(() => archive.record({ turn: { turnId: 'x', key: 'k' }, replyTexts: [] }));
   assert.equal(errors.length, 1);
+});
+
+test('行为对照：按归档时间划分半开窗口，先按会话和完整原因匹配，再匿名聚合', () => {
+  const file = path.join(tempDir(), 'turn-archive.jsonl');
+  const split = '2026-12-22T12:00:00+08:00';
+  const at = Date.parse(split);
+  const span = 7200_000;
+  const row = (offset, extra) => JSON.stringify({
+    at: at + offset, key: 'platform:private:123456', reason: 'speaker:昵称',
+    terminal: 'silent', reply: { segments: 0 }, ...extra,
+  });
+  fs.writeFileSync(file + '.1', [
+    row(-span - 1), row(-span, { promptChars: 200 }), row(-1, { terminal: 'unknown', reply: null }),
+    row(-1, { key: '另一会话' }), row(-1, { key: '' }), 'null', '{',
+  ].join('\n'));
+  fs.writeFileSync(file, [
+    row(0, { terminal: 'replied', reply: { segments: 2 } }), row(1, { terminal: 'replied' }),
+    row(span - 1, { terminal: 'deferred' }), row(1, { reason: 'speaker:其他昵称' }), row(span),
+  ].join('\n'));
+  const script = path.join(import.meta.dirname, 'audit-prompt-behavior.mjs');
+  const run = (...args) => spawnSync(process.execPath, [script, '--file', file, ...args], { encoding: 'utf8' });
+  const args = ['--compare-at', split, '--hours', '2'];
+  const json = run(...args, '--json');
+  assert.equal(json.status, 0, json.stderr);
+  const { invalidRows, matchedGroups, before, after } = JSON.parse(json.stdout);
+  assert.equal(invalidRows, 2);
+  assert.equal(matchedGroups, 1);
+  assert.equal(before.from, '2026-12-22T02:00:00.000Z');
+  assert.equal(after.from, before.to);
+  assert.equal(after.to, '2026-12-22T06:00:00.000Z');
+  assert.equal(before.ungrouped, 1);
+  assert.equal(before.unmatchedTurns, 1);
+  assert.equal(before.matched.turns, 2);
+  assert.equal(before.matched.silent, 1);
+  assert.equal(before.matched.other, 1);
+  assert.equal(before.matched.missingTextStats, 1);
+  assert.equal(before.matched.medianPromptChars, 200);
+  assert.equal(after.unmatchedTurns, 1);
+  assert.equal(after.unmatchedByReason[0].reason, 'speaker');
+  assert.equal(after.unmatchedByReason[0].turns, 1);
+  assert.notEqual(run(...args,'--file',file+'.missing').status,0);
+  const future = JSON.parse(run('--compare-at','2099-01-01T00:00Z','--json').stdout);
+  assert.equal(future.matchedGroups,0);
+  assert.match(future.warnings.join(' '),/尚未结束/);
+  assert.equal(after.matched.turns, 3);
+  assert.equal(after.matched.deferred, 1);
+  assert.equal(after.matched.sentText, 1);
+  assert.equal(after.matched.repliedWithoutText, 1);
+  assert.equal(after.byReason[0].reason, 'speaker');
+  const text = run(...args);
+  assert.equal(text.status, 0, text.stderr);
+  assert.doesNotMatch(json.stdout + text.stdout, /123456|昵称|另一会话/);
+  assert.equal(JSON.parse(run('--days', '0', '--json').stdout).window.turns, 10);
+  assert.notEqual(run('--compare-at', '2026-12-22T12:00').status, 0);
+  assert.notEqual(run('--compare-at', split, '--hours', '0').status, 0);
+  assert.notEqual(run('--compare-at', split, '--days', '1').status, 0);
 });

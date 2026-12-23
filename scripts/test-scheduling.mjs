@@ -1,4 +1,4 @@
-﻿// 调度内核（src/scheduling/）的回归：合批、预算、收尾判据、策略解析、溢出交代。
+// 调度内核（src/scheduling/）的回归：合批、预算、收尾判据、策略解析、溢出交代。
 //
 // 前四组是纯函数（无 IO、无时钟依赖），第五组走夹具验证桥接侧的接线：
 // 「合批窗口真的排上了定时器」「direct 打空真的照常投递」「积压真的会触达」「溢出真的被交代」。
@@ -143,12 +143,12 @@ await test('溢出：多次裁剪合并成一个区间，读水位越过末条�
 // ── 4. 策略解析：默认值、覆盖、档位归属 ─────────────────────────────────────
 await test('策略：空配置落到内核默认预设，覆盖值只改自己', () => {
   const fallback = resolveSchedulingPolicy({}, { preset: 'social-v2' });
-  assert.deepEqual(fallback.batching.direct, { quietMs: 0, maxWaitMs: 0 }, '点名不攒批');
-  assert.deepEqual(fallback.batching.ambient, { quietMs: 4000, maxWaitMs: 8000 });
+  assert.deepEqual(fallback.batching.direct, { quietMs: 8000, maxWaitMs: 8000 }, '二代点名首轮短合批');
+  assert.deepEqual(fallback.batching.ambient, { quietMs: 8000, maxWaitMs: 8000 });
   assert.equal(fallback.pacing.ambient.capacity, 6);
   const tuned = resolveSchedulingPolicy({ batch: { quietMs: 1000, maxWaitMs: 2000 } });
   assert.deepEqual(tuned.batching.ambient, { quietMs: 1000, maxWaitMs: 2000 });
-  assert.deepEqual(tuned.batching.direct, { quietMs: 0, maxWaitMs: 0 }, '直接档不随环境档变化');
+  assert.deepEqual(tuned.batching.direct, { quietMs: 8000, maxWaitMs: 8000 }, '直接档不随环境档变化');
 });
 
 await test('策略：档位归属 —— 点名走 direct，时钟不耗预算，其余 ambient', () => {
@@ -170,7 +170,7 @@ await test('策略：档位归属 —— 点名走 direct，时钟不耗预算�
 await test('策略：clock 与 ambient 共用同一套合批窗口', () => {
   const policy = resolveSchedulingPolicy({ batch: { quietMs: 1000, maxWaitMs: 2000 } });
   assert.deepEqual(batchLimits(policy, 'clock'), batchLimits(policy, 'ambient'));
-  assert.deepEqual(batchLimits(policy, 'direct'), { quietMs: 0, maxWaitMs: 0 });
+  assert.deepEqual(batchLimits(policy, 'direct'), { quietMs: 8000, maxWaitMs: 8000 });
 });
 
 // ── 5. 桥接侧接线 ──────────────────────────────────────────────────────────
@@ -181,10 +181,10 @@ await test('策略：clock 与 ambient 共用同一套合批窗口', () => {
 const QUIET = {
   trigger: {
     events: {
-      atMention: true, keywords: [], backlog: true,
+      atMention: true, keywords: [], backlog: true, probability: 0,
     },
   },
-  batch: { quietMs: 1000, maxWaitMs: 1000 },
+  batch: { directMs: 0, quietMs: 1000, maxWaitMs: 1000 },
 };
 
 const groupEvent = (messageId, text) => ({
@@ -248,17 +248,19 @@ await test('接线：回合在跑时有人找它，消息直接注进这一轮�
     const before = h.calls.prompts.length;
     // 回合在跑 = 会话被占住（生产里由 pendingWakeKeys 表示）
     h.pendingWakeKeys.add('qq:group:456');
+    await h.handleIncoming('group', '456', groupEvent(7202, '补充一下条件'), h.cfg);
     h.scheduleWakeV2('qq:group:456', 'atMention');
-    await new Promise((resolve) => setTimeout(resolve, 60));
+    const deadline = Date.now() + 3000;
+    while (h.calls.prompts.length === before && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20));
 
     const fresh = h.calls.prompts.slice(before);
-    const injected = fresh.filter((params) => JSON.stringify(params).includes('回合进行中'));
+    const injected = fresh.filter((params) => JSON.stringify(params).includes('本回合新增'));
     assert.equal(injected.length, 1, '回合在跑时 @ 它，应该把消息注进当前回合');
-    assert.ok(JSON.stringify(injected[0]).includes('在吗，帮我看个东西'), '注入内容要带上那条消息');
-    const rows = fs.readFileSync(path.join(h.temp, 'state', 'scheduling.jsonl'), 'utf8')
-      .split('\n').filter(Boolean).map((line) => JSON.parse(line));
-    assert.equal(rows.filter((row) => row.kind === 'inject' && row.ok === true).length, 1, '注入成功要留一行台账');
-    assert.equal(rows.filter((row) => row.kind === 'queue').length, 1, '排队原因仍要保留兜底，注入只是提前看见');
+    assert.ok(JSON.stringify(injected[0]).includes('补充一下条件'));
+    assert.ok(!JSON.stringify(injected[0]).includes('在吗，帮我看个东西'), '首轮已递交的消息不能重复追加');
+    const rows = await h.logEvents('scheduling.steer');
+    assert.equal(rows.filter((row) => row.kind === 'steer' && row.ok === true).length, 1, '注入成功要留一行台账');
+    assert.equal((await h.logEvents('scheduling.queue')).filter((row) => row.kind === 'queue').length, 1, '排队原因仍要保留兜底，注入只是提前看见');
   } finally { await h.close(); }
 });
 
@@ -342,7 +344,7 @@ await test('接线：环境唤醒给最近几条全文，更早的只给一行�
     seed(st);
     await ambientH.deliverWakeV2('qq:group:456', 'backlog');
     const ambient = ambientH.calls.prompts[0].content.map((c) => String(c?.text ?? '')).join('\n');
-    assert.match(ambient, /较早的消息只给开头一行/, '有摘要行时必须说明');
+    assert.match(ambient, /较早消息只显示开头/, '有摘要行时必须说明');
     assert.ok(!ambient.includes('标记1尾巴'), '最早那条只该给开头一行');
     assert.ok(ambient.includes('标记8尾巴'), '最后一条必须给全文，否则等于没听见');
   } finally { await ambientH.close(); }
@@ -355,7 +357,7 @@ await test('接线：环境唤醒给最近几条全文，更早的只给一行�
     await directH.deliverWakeV2('qq:group:456', 'atMention');
     const direct = directH.calls.prompts[0].content.map((c) => String(c?.text ?? '')).join('\n');
     assert.ok(direct.includes('标记1尾巴'), '有人直接找你时，窗口内全部给全文');
-    assert.ok(!direct.includes('较早的消息只给开头一行'), '全是全文时不该有摘要提示');
+    assert.ok(!direct.includes('较早消息只显示开头'), '全是全文时不该有摘要提示');
   } finally { await directH.close(); }
 });
 
@@ -366,12 +368,11 @@ await test('接线：被丢掉的唤醒必须在台账里留一行，不能只�
     h.socialV2.paused = true;
     h.scheduleWakeV2('qq:group:456', 'atMention');
     h.socialV2.paused = false;
-    const rows = fs.readFileSync(path.join(h.temp, 'state', 'scheduling.jsonl'), 'utf8')
-      .split('\n').filter(Boolean).map((line) => JSON.parse(line));
+    const rows = await h.logEvents('scheduling.drop');
     const dropped = rows.filter((row) => row.kind === 'drop');
     assert.equal(dropped.length, 1, '暂停期间那次唤醒要留下一条 drop 行');
     assert.equal(dropped[0].because, 'paused');
-    assert.equal(dropped[0].key, 'qq:group:456');
+    assert.equal(dropped[0].key, h.logRef('qq:group:456'));
     assert.equal(dropped[0].reason, 'atMention', '原因要原样记下来，方便回答「那条 @ 去哪了」');
   } finally { await h.close(); }
 
@@ -381,8 +382,7 @@ await test('接线：被丢掉的唤醒必须在台账里留一行，不能只�
     busyH.getSocialV2State('qq:group:456');
     busyH.pendingWakeKeys.add('qq:group:456');
     busyH.scheduleWakeV2('qq:group:456', 'atMention');
-    const rows = fs.readFileSync(path.join(busyH.temp, 'state', 'scheduling.jsonl'), 'utf8')
-      .split('\n').filter(Boolean).map((line) => JSON.parse(line));
+    const rows = await busyH.logEvents('scheduling.queue');
     const queued = rows.filter((row) => row.kind === 'queue');
     assert.equal(queued.length, 1, '回合在跑时要留下一条 queue 行');
     assert.equal(queued[0].because, 'busy');
@@ -397,7 +397,7 @@ await test('接线：积压唤醒来由写进提示词，并允许不接话', as
     await h.deliverWakeV2('qq:group:456', 'backlog');
     assert.equal(h.calls.prompts.length, 1);
     const text = h.calls.prompts[0].content.map((c) => String(c?.text ?? '')).join('\n');
-    assert.match(text, /唤醒原因：ambient/, '积压唤醒按语义层报「环境」而不是内部原因名');
+    assert.doesNotMatch(text, /ambient|backlog|【主动机会】/, '积压不冒充主动机会，也不回显内部原因');
     // 积压是环境事实、不是有人点名：不能出现「有人直接找你」那种逼着接话的提示。
     assert.ok(!text.includes('有人直接找你'), '积压唤醒不逼着接话');
   } finally { await h.close(); }

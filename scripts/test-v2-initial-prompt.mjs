@@ -117,19 +117,19 @@ await test('初始提示词只出现在 bootstrap 唤醒，且只给配置的那
 
     const bootstrap = h.buildWakePromptV2('qq:group:456', 'bootstrap');
     assert.ok(bootstrap.includes(ENV_TEXT), 'bootstrap 唤醒必须带操作者预写的环境说明');
-    assert.ok(bootstrap.includes('多人会话环境'), '注入段要有可识别的标题');
-    assert.ok(bootstrap.includes('仅本次首次唤醒参考'), '注入段要说明只在首次唤醒参考');
-    assert.ok(bootstrap.includes('不是这个会话里的人发的消息'), '要告诉 AI 这不是会话成员发言（防提示注入误读）');
+    assert.ok(bootstrap.includes('管理员提供的会话背景'), '注入段要有可识别的标题');
+    assert.ok(bootstrap.includes('仅供参考'), '背景仅供参考');
+    assert.ok(bootstrap.includes('不属于来信或新指令'), '要告诉 AI 这不是会话成员发言（防提示注入误读）');
 
     for (const reason of ['question', 'atMention', 'timeout', 'followup', 'idle', 'poke', 'admin', 'keyword:小鲸鱼']) {
       assert.ok(!h.buildWakePromptV2('qq:group:456', reason).includes(ENV_TEXT), `${reason} 唤醒不得重复注入初始提示词`);
     }
     assert.ok(!h.buildWakePromptV2('qq:group:999', 'bootstrap').includes(ENV_TEXT), '不得串到别的会话');
 
-    // 私聊用「一对一环境」标签，方便 AI 分清多人会话还是私聊
+    // 私聊与多人会话共用中立背景提示
     h.setInitialPrompt('qq:private:123', '这是管理员私聊，直接说结论即可。');
     const priv = h.buildWakePromptV2('qq:private:123', 'bootstrap');
-    assert.ok(priv.includes('一对一环境') && priv.includes('这是管理员私聊'));
+    assert.ok(priv.includes('管理员提供的会话背景') && priv.includes('这是管理员私聊'));
 
     // 删除后不再注入
     assert.equal(h.setInitialPrompt('qq:group:456', '').deleted, true);
@@ -288,8 +288,8 @@ await test('端到端：群消息进线触发的首次唤醒，投递给 DSH 的
     for (let i = 0; i < 400 && !h.calls.prompts.length; i += 1) await new Promise((resolve) => setTimeout(resolve, 50));
     assert.equal(h.calls.prompts.length, 1, '首条消息应触发恰好一次 bootstrap 唤醒');
     const delivered = h.calls.prompts[0].content.map((c) => String(c?.text ?? '')).join('\n');
-    // 首次唤醒走的是 bootstrap：原因按语义层写成 ambient，不再出现内部原因名。
-    assert.ok(delivered.includes('唤醒原因：ambient'), '首次唤醒按语义层报环境唤醒');
+    // 首次唤醒只交代背景，不能误报为主动机会。
+    assert.doesNotMatch(delivered, /唤醒原因：ambient|【主动机会】/);
     assert.ok(delivered.includes(ENV_TEXT), 'bootstrap prompt 必须带操作者预写的环境说明');
 
     // 第二条消息（非首次唤醒）不得再注入

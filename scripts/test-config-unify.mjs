@@ -24,6 +24,11 @@ function schedulerAt(file, extra = {}) {
   });
 }
 
+test('管理命令没有全局通道开关：example 不提供 admin.enabled', () => {
+  const example = JSON.parse(fs.readFileSync(new URL('../config.example.json', import.meta.url), 'utf8'));
+  assert.equal(example.admin?.enabled, undefined);
+});
+
 test('定时任务：设置走 config（onSettingsChange），状态文件不再写 settings；首次读旧文件会迁移', () => {
   const dir = tmpDir();
   const file = path.join(dir, 'scheduler.json');
@@ -56,22 +61,21 @@ test('定时静默：时间段配置走 config，状态文件只留 override', (
   assert.ok(Array.isArray(peakPresetRanges([])));
 });
 
-test('插件配置：传入 config 时不再读写 plugins.json，保存走 saveConfig', async () => {
+test('插件配置：只从传入的 config 归一化，保存走 saveConfig', async () => {
   const dir = tmpDir();
-  const legacy = path.join(dir, 'plugins.json');
-  fs.writeFileSync(legacy, JSON.stringify({ enabled: false }));
+  const pluginsDir = path.join(dir, 'plugins');
   const saved = [];
   const kernel = await createPluginKernel({
-    rootDir: dir,
+    rootDir: pluginsDir,
     stateDir: path.join(dir, 'state'),
     log: () => {},
     config: { enabled: true, plugins: {} },
     saveConfig: (next) => saved.push(next),
   });
   await kernel.init();
-  assert.equal(kernel.status().enabled, true, '以传入的 config 为准，而不是 plugins.json');
-  await kernel.close?.();
-  assert.equal(fs.existsSync(legacy), true, '不应删除旧文件（迁移由 bridge 负责）');
+  assert.equal(kernel.status().enabled, true, '以传入的 config 为准');
+  assert.equal(fs.existsSync(pluginsDir), true, '初始化会建好插件目录');
+  await kernel.shutdown();
   assert.equal(saved.length, 0, '初始化不写配置');
 });
 
@@ -123,16 +127,21 @@ test('全局配置页：每个分区都写 config.json 顶层段，准入与会�
         enabled: true, timezone: 'Asia/Shanghai',
         ranges: [{ name: '夜间', enabled: true, start: '23:00', end: '07:00', days: 'every', weekdays: [], skipHolidays: false }],
       }, (c) => c.silence?.schedule?.enabled === true && c.silence.schedule.ranges.length === 1],
-      ['注入块', 'PATCH', '/api/prompt-blocks', {
-        promptBlocks: { 'core-persona': { enabled: false, maxChars: 8000 } },
-        limits: { total: 18000 },
-        delivery: { platform: 'full', behaviorInjection: 'auto', refreshWakes: 20, refreshHours: 8 },
-      }, (c) => c.promptBlocks?.['core-persona']?.enabled === false
-        && c.promptBlocks['core-persona'].maxChars === 8000
-        && c.limits?.promptBlocks?.total === 18000
-        && c.promptDelivery?.platform === 'full'
-        && c.promptDelivery?.refreshWakes === 20
-        && c.behaviorPrompt?.injection === 'auto'],
+      ['提示词结构', 'PATCH', '/api/prompt/config', {
+        totalWarn: 18000,
+        autoFold: true,
+        refreshWakes: 20,
+        personaInjectChars: 8000,
+        changes: [{ id: 'persona', enabled: false }],
+      }, (c) => c.prompt?.nodes?.persona?.enabled === false
+        && c.prompt.personaInjectChars === 8000
+        && c.prompt.totalWarn === 18000
+        && c.prompt.refreshWakes === 20
+        && c.prompt.autoFold === true
+        && c.promptBlocks === undefined
+        && c.promptDelivery === undefined
+        && c.behaviorPrompt === undefined
+        && c.limits?.promptBlocks === undefined],
       // 令牌放最后：它换的是后续请求的凭据，这里写回同一个值。
       ['控制台令牌', 'POST', '/api/console/token', { token: 'fixture-console-token' },
         (c) => c.consoleToken === 'fixture-console-token'],

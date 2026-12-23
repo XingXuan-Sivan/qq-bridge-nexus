@@ -1,3 +1,4 @@
+import { audioDefaults } from './audio.mjs';
 // 媒体管线的配置形状：默认值、归一化、校验。
 //
 // 一条消息里的媒体最终怎么处理，由「模态（kind）× 策略（strategy）× 预算」决定；
@@ -5,6 +6,9 @@
 // 写法在保存阶段就被拒绝（未知的 transformer / resolver id、越界的预算）。
 
 export const MEDIA_STRATEGIES = ['auto', 'direct', 'transcribe', 'extract', 'textify', 'list', 'address', 'hint'];
+
+export const isMediaStrategy = value => MEDIA_STRATEGIES.includes(value)
+  || /^[a-z0-9_-]{1,64}\.[a-z0-9_-]{1,64}$/.test(value);
 
 export const MEDIA_BUDGET_BOUNDS = {
   maxItems: [0, 20],
@@ -18,21 +22,26 @@ export const MEDIA_OUTBOUND_BOUNDS = {
   maxBytes: [1024 * 1024, 64 * 1024 * 1024],
   maxItems: [1, 10],
 };
-export const MEDIA_DERIVE_FRAME_BOUNDS = { count: [1, 12], width: [480, 2560] };
+
+const AUDIO_BOUNDS = {
+  maxBytes: [65536, 64 * 1024 * 1024], maxSeconds: [1, 3600],
+  maxPerMinute: [0, 100], maxPerHour: [0, 1000],
+};
 
 const DEFAULT_BUDGET = { maxItems: 3, maxBytes: 8_000_000, maxPixels: 4_000_000 };
 const DEFAULT_STORAGE = { days: 3, maxBytes: 512 * 1024 * 1024 };
-const DEFAULT_DERIVE = { frames: { count: 6, width: 1280 }, ffmpegPath: '' };
 const DEFAULT_OUTBOUND = { maxBytes: 25 * 1024 * 1024, maxItems: 4 };
 
 export function defaultMediaConfig() {
   return {
     defaults: { strategy: 'auto', budget: { ...DEFAULT_BUDGET } },
     kinds: {},
+    generators: [],
+    audio: { ...audioDefaults },
     transformers: {},
     resolvers: {},
+    source: { maxBytes: 64 * 1024 * 1024, timeoutMs: 30000 },
     storage: { ...DEFAULT_STORAGE },
-    derive: { frames: { ...DEFAULT_DERIVE.frames }, ffmpegPath: '' },
     outbound: { ...DEFAULT_OUTBOUND },
   };
 }
@@ -77,18 +86,16 @@ export function normalizeMediaConfig(raw) {
       },
     },
     kinds: {},
+    generators: Array.isArray(source.generators) ? [...new Set(source.generators.filter(v => typeof v === 'string'))] : [],
     transformers: stringMap(source.transformers),
     resolvers: stringMap(source.resolvers),
+    source: {
+      maxBytes: clampInt(source.source?.maxBytes, [65536, 256 * 1024 * 1024], base.source.maxBytes),
+      timeoutMs: clampInt(source.source?.timeoutMs, [1000, 120000], base.source.timeoutMs),
+    },
     storage: {
       days: clampInt(source.storage?.days, MEDIA_STORAGE_DAYS_BOUNDS, DEFAULT_STORAGE.days),
       maxBytes: clampInt(source.storage?.maxBytes, MEDIA_STORAGE_BYTES_BOUNDS, DEFAULT_STORAGE.maxBytes),
-    },
-    derive: {
-      frames: {
-        count: clampInt(source.derive?.frames?.count, MEDIA_DERIVE_FRAME_BOUNDS.count, DEFAULT_DERIVE.frames.count),
-        width: clampInt(source.derive?.frames?.width, MEDIA_DERIVE_FRAME_BOUNDS.width, DEFAULT_DERIVE.frames.width),
-      },
-      ffmpegPath: typeof source.derive?.ffmpegPath === 'string' ? source.derive.ffmpegPath.trim() : '',
     },
     outbound: {
       maxBytes: clampInt(source.outbound?.maxBytes, MEDIA_OUTBOUND_BOUNDS.maxBytes, DEFAULT_OUTBOUND.maxBytes),
@@ -96,11 +103,18 @@ export function normalizeMediaConfig(raw) {
     },
   };
 
+  config.audio = {
+    enabled: source.audio?.enabled === true,
+    dir: typeof source.audio?.dir === 'string' && source.audio.dir.trim() ? source.audio.dir.trim() : audioDefaults.dir,
+  };
+  for (const [field, bounds] of Object.entries(AUDIO_BOUNDS)) {
+    config.audio[field] = clampInt(source.audio?.[field], bounds, audioDefaults[field]);
+  }
   if (isPlainObject(source.kinds)) {
     for (const [kind, entry] of Object.entries(source.kinds)) {
       if (!isPlainObject(entry)) continue;
       const item = {};
-      if (MEDIA_STRATEGIES.includes(entry.strategy)) item.strategy = entry.strategy;
+      if (isMediaStrategy(entry.strategy)) item.strategy = entry.strategy;
       if (Array.isArray(entry.transformers)) {
         item.transformers = entry.transformers.filter((id) => typeof id === 'string' && id !== '');
       }
@@ -142,10 +156,22 @@ export function validateMediaConfig(raw, { registry = null } = {}) {
       errors.push({ path, message: `必须是 ${min}–${max} 之间的整数${unit}` });
     }
   };
+  for (const [field, bounds] of Object.entries(AUDIO_BOUNDS)) {
+    checkInt(source.audio?.[field], bounds, 'media.audio.' + field, '');
+  }
+  const endpoint = source.transformers?.whisper?.endpoint;
+  if (endpoint) {
+    try {
+      const url = new URL(endpoint);
+      if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error();
+    } catch {
+      errors.push({ path: 'media.transformers.whisper.endpoint', message: '请填写不含账号和密码的 HTTP 或 HTTPS 地址' });
+    }
+  }
+  checkInt(source.source?.maxBytes, [65536, 256 * 1024 * 1024], 'media.source.maxBytes', '');
+  checkInt(source.source?.timeoutMs, [1000, 120000], 'media.source.timeoutMs', '毫秒');
   checkInt(source.storage?.days, MEDIA_STORAGE_DAYS_BOUNDS, 'media.storage.days', '（天）');
   checkInt(source.storage?.maxBytes, MEDIA_STORAGE_BYTES_BOUNDS, 'media.storage.maxBytes', '');
-  checkInt(source.derive?.frames?.count, MEDIA_DERIVE_FRAME_BOUNDS.count, 'media.derive.frames.count', '');
-  checkInt(source.derive?.frames?.width, MEDIA_DERIVE_FRAME_BOUNDS.width, 'media.derive.frames.width', '');
   checkInt(source.outbound?.maxBytes, MEDIA_OUTBOUND_BOUNDS.maxBytes, 'media.outbound.maxBytes', '');
   checkInt(source.outbound?.maxItems, MEDIA_OUTBOUND_BOUNDS.maxItems, 'media.outbound.maxItems', '');
 
@@ -188,7 +214,7 @@ export function validateMediaConfig(raw, { registry = null } = {}) {
 /** 某个模态最终用哪条策略：按 `kinds.<kind>.strategy` → `defaults.strategy`。 */
 export function strategyOf(config, kind) {
   const own = config?.kinds?.[kind]?.strategy;
-  return MEDIA_STRATEGIES.includes(own) ? own : config?.defaults?.strategy ?? 'auto';
+  return own || config?.defaults?.strategy || 'auto';
 }
 
 /** 预算归一：调用方拿到的永远是完整数字。 */

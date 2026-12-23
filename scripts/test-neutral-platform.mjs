@@ -13,7 +13,7 @@ import test from 'node:test';
 import { bridgeHarness } from './audit-bridge-harness.mjs';
 import { DEFAULT_BEHAVIOR } from '../src/session/behavior.mjs';
 
-const KEY = 'qq:private:2897715886';
+const KEY = 'qq:private:1000000002';
 
 // 只有声明：会话类型标出哪个是私聊、哪个是群，其余一概不写。
 const DECL = 'conversationTypes:\n  private: direct\n  group: group\n';
@@ -52,7 +52,7 @@ test('a platform that only declares conversationTypes still renders a clean wake
     const text = h.buildWakePromptV2(KEY, 'atMention');
 
     // 1. 平台投递段：没有 mechanics，平台贡献必须是零。
-    assert.equal(h.platformPromptTextFor(KEY), '', '没有 mechanics.md 时平台投递段必须为空');
+    assert.equal(h.platformPromptFor(KEY), '', '没有 mechanics.md 时平台投递段必须为空');
     for (const marker of ['<platform-shape>', '<identity-rule>', '<content-shapes>', '<rare-shapes>']) {
       assert.ok(!text.includes(marker), `平台机制说明的标题不应出现在空平台渲染里: ${marker}`);
     }
@@ -76,7 +76,7 @@ test('a platform that only declares conversationTypes still renders a clean wake
     const behavior = h.behaviorOf(KEY);
     const triggers = h.triggerEventsOf(KEY);
     // 空平台没声明 send 工具 → 内核按 R1 派生 social-v1：每条消息都算叫到、不掷骰子、拍一拍不叫。
-    assert.equal(triggers.anyMessage, true, '没有 send 能力时退到一代语义：文本直发、每条都算');
+    assert.equal(triggers.anyMessage, false, '没有 send 能力时退到一代语义：文本直发、普通消息按概率入场');
     assert.equal(triggers.poke, false, '一代没有拍一拍触发面');
     assert.equal(triggers.probability, 0.1, '一代按 10% 的普通消息进活跃');
     assert.equal(behavior.prompt, '', 'prompt 应退回空串');

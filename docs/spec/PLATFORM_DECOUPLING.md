@@ -76,13 +76,15 @@
 `key()` 现在是进程级单例（`configureKeys()`，`key.mjs:113-120`）。多平台并存下必须二选一：
 
 - **主流程显式传参**：事件对象带 `platform` / `account`，所有 key 构造从事件派生。
-- **辅助模块走上下文**：`src/social/*`、`scheduler`、`voice-core` 等 15 个 import 了 `session/key.mjs` 的模块，用 `withAddress({ platform, account }, fn)`（AsyncLocalStorage，bridge 已有 `behaviorContext` 先例）包裹。
+- **辅助模块走上下文**：`src/social/*`、`scheduler` 等 import 了 `session/key.mjs` 的模块，用 `withAddress({ platform, account }, fn)`（AsyncLocalStorage，bridge 已有 `behaviorContext` 先例）包裹。
 
 落地规则：
 
-1. `key()` 的地址优先级：显式地址参数 > `withAddress()` 上下文 > 进程默认（`configureKeys()` 注册的平台/账号）。**`strict: true`** 时（多平台部署启用）没有显式地址或上下文就直接抛错。
-2. 新增 `keyFor(platform, type, id, account?)` 供无法使用上下文的场景（如 MCP 独立进程）。
-3. 测试加"跨平台串号"用例：在 `withAddress(qq)` 内调用 `keyFor(telegram, ...)` 必须被显式允许（说明调用方知情），而 `withAddress()` 上下文不能泄漏到外层。
+1. `key()` 的地址优先级：显式地址参数 > `withAddress()` 上下文 > 进程默认（`configureKeys()` 注册的平台/账号）。**地址平台超过一个**时（或显式 `strict: true`）没有显式地址或上下文就直接抛错——这条判据只看**地址平台**，不看命名空间。
+2. `configureKeys({ platform, account, types, platforms, namespaces })` 里 `platforms` 是其它真实平台的类型表，`namespaces` 是**非地址命名空间**（例如插件 Agent 会话用的 `plugin`）：两者都要登记进文法，好让 `formatKey` / `parseKey` 认得；但只有地址平台参与「要不要地址上下文」的判定。命名空间不能与地址平台同名。
+3. 新增 `keyFor(platform, type, id, account?)` 供无法使用上下文的场景（如 MCP 独立进程）。
+4. 链路入口按事件自带的地址进上下文：入站投递（`deliverWakeV2`）用 key 里的 `platform/account` 包 `withAddress()`，这样将来多加一个真实平台时不用改判定逻辑，调用方也不必假设「当前只有一个平台」。
+5. 测试加"跨平台串号"用例：在 `withAddress(qq)` 内调用 `keyFor(telegram, ...)` 必须被显式允许（说明调用方知情），而 `withAddress()` 上下文不能泄漏到外层；另加"命名空间不影响默认地址"用例。
 
 **这一步不做"读旧数据自动猜平台"**：猜错比报错贵得多。
 
@@ -297,35 +299,37 @@ export function describe() { return { label, modelLabel, permissionLevels }; }
 ### 5.1 权限与钩子
 
 ```js
-KNOWN_PERMISSIONS: ['state','persona:provide','prompt:provide','memory:provide',
-  'task-type:provide','send:message',        // 由 'send:qq' 改名
-  'net:http','commands','inbound:filter',
-  'adapters:provide',                        // 保留：声明能力/提示词变量
-  'transport:provide']                       // 新增：提供 UserPlatform 实现
-KNOWN_HOOKS: [...现有五个, 'onOutbound']     // 新增
+KNOWN_PERMISSIONS: ['state:store','roles:read','prompt:provide',
+  'task:provide','message:send','http:request','command:register','inbound:filter',
+  'adapter:provide',                         // 声明能力/提示词变量
+  'agent:provide',                           // 提供 Agent provider
+  'transport:provide',                       // 提供 UserPlatform 实现
+  'agent:ask',                               // 调桥接的 Agent
+  'action:register',                         // 注册动作组
+  'console:page']                            // 提供自带页面与页面接口
+KNOWN_HOOKS: [...现有六个, 'onOutbound']
 ```
 
-`send:qq` → `send:message`：旧 manifest 声明 `send:qq` 时按别名接受并打一次 deprecation 日志（插件是外部产物，不能硬切）。
+权限名统一是 `<域>:<动作>`，没有别名表。
 
 ### 5.2 宿主 API
 
 ```js
 // transport:provide
-ctx.userPlatforms.register({
+ctx.transport.register({
   id: 'my-platform',                      // 必须是未占用的平台 id
   capabilities: [...],
   create(config) { return { connect, close, send, supports }; },
 });
 
-// adapters:provide（保留旧语义：只声明）
+// adapter:provide（只声明）
 ctx.adapters.register(kind, adapter)      // kind: 'platform' | 'agent'
 ```
 
 `send` 可以写在 `register` 的定义上，也可以只写在 `create(config)` 的产物上——后者才是「一个连接」的
 形态，注册表会取实例上的那个并绑定 `this`；`capabilities` 同理（定义优先，其次实例）。
 
-出站对插件侧的入口是 `ctx.message.send(key, payload, opts)`：`payload` 只接受字符串、单个段或段数组，
-准入、段校验、降级、`onOutbound` 全在内核里做完才到达 transport。旧名 `ctx.qq` 指向同一个对象。
+出站对插件侧的入口是 `ctx.message.send(key, payload, options)`：`payload` 只接受字符串、单个段或段数组，段校验、降级、`onOutbound` 全在内核里做完才到达 transport。
 
 ### 5.3 安全边界（关键）
 
@@ -376,7 +380,7 @@ ctx.adapters.register(kind, adapter)      // kind: 'platform' | 'agent'
 | **B3** ✅ | owner 结构化（`owner: {platform, account, id}`）、准入白名单按地址；`admins` 项新增 `platform`/`account`/`id`（`qq` 保留为别名）；`QQ_RE` 移除、`cfg.ownerQQ` 与接口里的 `ownerQQ` 键一并删除 | bridge + 控制台 + 6 个测试 | 中 |
 | **B4** ✅ | 权限映射下沉：`DSH_PERMISSION_PRESET` / `LEVEL_PERMISSION_PRESET` / `qq-agent-*` → `adapters/dsh/runtime.mjs` + 单预设 `bridge`（权限值改由执行体权限条目提供） | 2 个文件 + preset 名迁移 | 中 |
 | **B5** ✅ | 运行期适配器：新建 `src/user-side/`（`runtime-registry` / `builtin` / `user-platform` + `adapters/qq/`）与 `src/agent-side/`（已有 registry/builtin + `adapters/dsh/` + `agent-client` 门面）；`dsh-client.js` → `agent-side/adapters/dsh/client.mjs`，`lib/dsh-endpoint` 与 `lib/dsh-health` → 同目录，`platform/onebot` + `lib/qq-backend-label` → `user-side/adapters/qq/`，`platform/prompt` → `user-side/prompt.mjs`；bridge / self-test / control-center 只依赖门面；边界与例外见 §2.5 | 大（bridge 18 处 + 18 个 importer + 夹具） | 高 |
-| **B6** ✅ | 插件：`onOutbound` + `transport:provide` + `ctx.userPlatforms` + `validateUnifiedEvent` + 安全边界回归（实装见 §5.4） | kernel/host-api/manifest + `src/user-side/` 四个新模块 | 中高 |
+| **B6** ✅ | 插件：`onOutbound` + `transport:provide` + `ctx.transport` + `validateUnifiedEvent` + 安全边界回归（实装见 §5.4；权限名见 `PLUGIN_KERNEL.md`） | kernel/host-api/manifest + `src/user-side/` 四个新模块 | 中高 |
 | **B7** ✅ | 控制台元数据化：`/api/runtime/platforms` + `/api/runtime/agent-platforms` 驱动列名/筛选/表单，文案去 QQ，`/api/send/*` 收敛到 `resolveSendTarget` + `sendAction`（端点命名见 §6.1） | bridge + `src/*-side/metadata.mjs` + console 全站 | 中 |
 | **B8** ✅ | 社交模型容器词 `group→conversation`：`src/social/` 三个模块改名（`conversation-events` / `cross-conversation` / `conversation-rules`）+ 新增 `conversation-config.js`（双读收敛点）；`people.json` 升 v2（自动迁移 + `pre-migrate-v1` 备份）；`/api/socialV2/*` 字段名换新 + 旧名别名；文案中性化（`[入群]→[加入]`）。**`members` 与 `member\|left` 不改**，边界见 §6.2 | social 7 文件（约 1300 行）+ 6 个测试 + 提示词基线夹具 | 高 |
 
@@ -449,7 +453,7 @@ bridge 只调这两个模块，控制台只有 `public/console/js/registry.js`�
 | `scripts/test-unified-segments.mjs` | 11 种段与顺序、`at`/`record` 归一、扁平写法、缺能力降级、`poke`/`ext` 抛错、能力判定不看平台名（10 条） | ✅ B6 |
 | `scripts/test-unified-event.mjs` | 5 种 kind、`platform`/`account` 只取内核来源（插件伪造被覆盖）、形状错误逐条报错、id 单调（8 条） | ✅ B6 |
 | `scripts/test-transport-plugin.mjs` | 插件 transport 注册/冲突/注销/`create` 产物、**降级先于 transport**、QQ 报文逐字段不变（`send_group_msg` / `send_private_msg` / at/record/reply）、426 提示、同进程多平台不串号（12 条） | ✅ B6 |
-| `test-plugin-kernel` 新增三条 | `transport:provide` + `create(config)` 产物 + 停用后 `close()`、`onOutbound` 链式/丢弃/非法段、`send:qq` 别名与 `ctx.qq === ctx.message`（20 条） | ✅ B6 |
+| `test-plugin-kernel` 新增三条 | `transport:provide` + `create(config)` 产物 + 停用后 `close()`、`onOutbound` 链式/丢弃/非法段、`ctx.transport` 注册表（20 条） | ✅ B6 |
 | `scripts/test-platform-metadata.mjs` | 元数据形状（含 `limits`）、插件平台并入同表且小写归一、`create()` 产物的 `conversationTypes`/`limits`、`resolveSendTarget` 的校验顺序与别名等价（`direct`↔`private` 放行、未知类型被拒）、Agent 侧不泄漏 `protocol`（11 条） | ✅ B7 |
 | `test:user-platform-pipeline` | 整桥 + mock 平台的端到端流水（建会话 → 收消息 → 准入 → 唤醒 → 发消息） | 待补（B7 已收敛发送入口，缺的是流水本身） |
 | `scripts/test-continuity.mjs` 新增两条 | `people.json` v1→v2：加载即迁（键换、值不动、`version===2`、`pre-migrate-v1` 备份、迁后仍可写）；`continuity.conversations` 新键与旧键 `groups` 双读，两边都有时合并（合计 28 条） | ✅ B8 |

@@ -60,7 +60,7 @@ test('local media keep only the message handle, kind and caption', () => {
   assert.equal(compact.hasForward, true);
 });
 
-test('forwarded nodes keep their otherwise unresolvable references', () => {
+test('forwarded nodes expose retrievable ids without source URLs', () => {
   const message = {
     index: 1, messageId: 'forward-node-id', messageSeq: 21,
     text: '转发图片', nestedForwardIds: ['nested-id'],
@@ -69,10 +69,11 @@ test('forwarded nodes keep their otherwise unresolvable references', () => {
       { kind: 'image', ref: { url: 'https://example.invalid/2', file: 'different-file-id' } }
     ]
   };
+  message.media.forEach((item, i) => { item.mediaId = 'opaque-' + i; });
   const compact = compactModelMessage(message);
   assert.deepEqual(compact.nestedForwardIds, ['nested-id']);
-  assert.equal(compact.media[0].ref.url, message.media[0].ref.url);
-  assert.deepEqual(compact.media[1], message.media[1]);
+  assert.deepEqual(compact.media, message.media.map(({ kind, mediaId }, i) => ({ kind, mediaId, index: i + 1 })));
+  assert.doesNotMatch(JSON.stringify(compact), /example\.invalid|different-file-id/);
 });
 
 test('identity projects to who/groupRank; raw flags never reach the model', () => {
@@ -188,12 +189,12 @@ test('MCP validates/forwards read watermarks and turn finishing against an isola
     client = new Client({ name: 'model-view-test', version: '1.0.0' });
     await client.connect(transport);
     const listed = await client.listTools();
-    // 工具面 = 核心 7 组 + 平台自带的只读探活 status；组内动作走 op。
+    // 工具面 = 核心组 + 平台自带的只读探活 status；组内动作走 op。
     // 拍一拍/表情包是**平台动作组**，由平台适配器在桥接进程里登记，独立的平台 MCP server 不含它们。
     assert.deepEqual(listed.tools.map((tool) => tool.name).sort(),
-      ['admin', 'get_member', 'inbox_snapshot', 'memory', 'poke', 'say', 'slang', 'status', 'sticker', 'turn_finish']);
+      ['admin', 'inbox_snapshot', 'media', 'poke', 'presence', 'say', 'status', 'sticker', 'turn_finish']);
     const readSchema = listed.tools.find((tool) => tool.name === 'inbox_snapshot').inputSchema;
-    assert.deepEqual(readSchema.properties.op.enum, ['snapshot', 'wait']);
+    assert.deepEqual(readSchema.properties.op.enum, ['snapshot']);
     assert.equal(readSchema.properties.since.type, 'integer');
     assert.equal(readSchema.properties.since.minimum, 0);
     assert.equal(readSchema.properties.limit.maximum, 100);
@@ -240,6 +241,13 @@ test('MCP validates/forwards read watermarks and turn finishing against an isola
     assert.deepEqual(requests.at(-1).body, { key: common.key, messages: ['a', 'b'] });
     assert.equal(requests.at(-1).token, common.token);
     assert.equal('plain' in JSON.parse(said.content[0].text).messages[0], false);
+    for (const op of ['status','retry']) {
+      const response = await call('say', op, { ...common, handle:'out_fixture' });
+      assert.ok(!response.isError, JSON.stringify(response));
+      assert.equal(requests.at(-1).url, '/api/outbox/' + op);
+      assert.equal(requests.at(-1).token, common.token);
+      assert.deepEqual(requests.at(-1).body, { key:common.key, handle:'out_fixture' });
+    }
     // 给了的段原样转发（引用 / @ / 顺手反应）。
     await call('say', 'send', { ...common, messages: '一句', replyTo: -7, mention: 42, reactions: ['poke:42'] });
     assert.deepEqual(requests.at(-1).body,

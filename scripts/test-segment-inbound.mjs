@@ -1,4 +1,4 @@
-// 段内普通消息要送到调度器（不再攒到 3 条）；turn.maxMs 要按平台调度段热生效。
+// 段内普通消息要送到调度器（不再攒到 3 条）。
 // 走真实桥接初始化 + 夹具网关，不碰生产进程与凭据。
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -36,16 +36,6 @@ async function waitFor(check, { timeoutMs = 5000, label = '条件' } = {}) {
   throw new Error(`等待超时：${label}`);
 }
 
-/** 调度台账（`state/scheduling.jsonl`）里已经落盘的行。 */
-function ledgerOf(h) {
-  const file = path.join(h.temp, 'state', 'scheduling.jsonl');
-  if (!fs.existsSync(file)) return [];
-  return fs.readFileSync(file, 'utf8')
-    .split('\n')
-    .filter(Boolean)
-    .map((line) => { try { return JSON.parse(line); } catch { return null; } })
-    .filter(Boolean);
-}
 
 async function test(name, run) {
   tests += 1;
@@ -65,7 +55,6 @@ await test('段内普通消息直达调度器，不再攒到 3 条', async () =>
     // 第一条入站会被当成 bootstrap（只叫一次醒），这里先记成已发过，免得吃掉这条消息。
     h.getSocialV2State(KEY).bootstrapSent = true;
     // 造出「刚说完话、还在段里」的现场：开一轮 → 收尾成 replied（调度器起段）。
-    assert.equal(h.openTurn(KEY, { operator: true }).ok, true);
     h.turns.open(KEY, { reason: 'direct' });
     h.turns.finish(KEY, { terminal: 'replied' });
     const before = h.wakeScheduler.stateOf(KEY);
@@ -74,13 +63,13 @@ await test('段内普通消息直达调度器，不再攒到 3 条', async () =>
 
     // 一条既没 @ 也没引用的普通群消息：段外会被 noteBacklogArrivalV2 攒着，段内必须直接进调度器。
     await h.handleIncoming('group', GROUP, groupMsg(5001, '随便聊一句'), h.cfg);
-    await waitFor(() => ledgerOf(h).some((row) => row.kind === 'ambient'), { label: 'ambient 台账' });
+    await waitFor(async () => (await h.logEvents('scheduling.ambient')).some((row) => row.kind === 'ambient'), { label: 'ambient 台账' });
 
-    const rows = ledgerOf(h);
+    const rows = await h.logEvents('scheduling.ambient');
     const ambient = rows.find((row) => row.kind === 'ambient');
-    assert.equal(ambient.key, KEY);
+    assert.equal(ambient.key, h.logRef(KEY));
     assert.equal(ambient.runId, before.runId, 'ambient 要记在同一个段里');
-    assert.ok(!rows.some((row) => row.kind === 'backlog'), '段内不该再走积压攒批');
+    assert.ok(!(await h.logEvents('scheduling.backlog')).length, '段内不该再走积压攒批');
     // 段没有因为这条消息被丢掉（要么排队等续，要么已经开了增量回合）。
     const after = h.wakeScheduler.stateOf(KEY);
     assert.equal(after.runId, before.runId);
@@ -90,17 +79,33 @@ await test('段内普通消息直达调度器，不再攒到 3 条', async () =>
   }
 });
 
-await test('turn.maxMs 按平台调度段生效，不用重启进程', async () => {
-  const h = await bridgeHarness({ scheduling: { turn: { maxMs: 123_000 } } });
+await test('断线期间的同一回合结束才释放占用，旧快照不影响长任务，退役取消旧发送', async () => {
+  const h = await bridgeHarness();
   try {
     h.setMode('reserved2');
-    h.turns.open(KEY, { reason: 'direct' });
-    const turn = h.turns.get(KEY);
-    assert.ok(turn, '回合应该开出来了');
-    assert.equal(turn.deadlineAt - turn.openedAt, 123_000, '硬顶要读调度段，而不是写死的 300 秒');
-  } finally {
-    await h.close();
-  }
+    await h.ensureSession(KEY);
+    const sessionId = h.sessions.get(KEY);
+    const begin = turn => {
+      h.turns.open(KEY, {sessionId});
+      h.trackTurnEvent(sessionId, { kind: 'turn-start', sessionId, turn });
+      return h.captureSendGuard(KEY);
+    };
+    const check = begin(3);
+    const snapshot = turn => h.rebuildInFlightCollector({ sessionId, records: [
+      { kind: 'turn-start', turn }, { kind: 'turn-end', turn, reason: { kind: 'completed' } },
+    ] });
+    snapshot(2);
+    assert.equal(h.turns.get(KEY).agentTurn, 3);
+    snapshot(3);
+    await h.flushOutbox();
+    assert.equal(h.turns.get(KEY), null);
+    assert.doesNotThrow(check);
+    assert.equal(h.calls.outbound.length, 0);
+    const current = begin(4);
+    h.retireSession(KEY);
+    assert.equal(h.turns.get(KEY), null);
+    assert.throws(current);
+  } finally { await h.close(); }
 });
 
 if (failures > 0) {

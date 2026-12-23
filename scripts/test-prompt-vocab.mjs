@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 
 import { PROMPT_TAGS, TAG_NAME_RE, isReservedTag, isPromptTag } from '../src/runtime/prompt-vocab.mjs';
 
-test('PROMPT_TAGS 是 12 个唯一小写标签，顺序即装配顺序', () => {
-  assert.equal(PROMPT_TAGS.length, 12);
-  assert.equal(new Set(PROMPT_TAGS).size, 12);
+test('PROMPT_TAGS 是 10 个唯一小写标签，顺序即装配顺序', () => {
+  assert.equal(PROMPT_TAGS.length, 10);
+  assert.equal(new Set(PROMPT_TAGS).size, 10);
   assert.deepEqual([...PROMPT_TAGS], [
     'notice',
     'identity',
@@ -14,11 +14,9 @@ test('PROMPT_TAGS 是 12 个唯一小写标签，顺序即装配顺序', () => {
     'mechanics',
     'style',
     'situation',
-    'memory',
-    'resources',
     'snapshot',
+    'resources',
     'actions',
-    'plugin',
   ]);
   for (const tag of PROMPT_TAGS) assert.ok(TAG_NAME_RE.test(tag), tag);
 });

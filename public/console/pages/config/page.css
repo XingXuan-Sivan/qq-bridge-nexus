@@ -36,43 +36,9 @@
   opacity: 0.55;
 }
 
-/* 删除按钮：项目里没有 .btn-icon 的通用样式（时间/日期组件的类名是 .time-field-btn），
-   这里给时段表格的垃圾桶单独定义一块方形图标按钮，避免出现「空边框方块」。 */
-#silenceRanges button[data-sil-del] {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 36px;
-  height: var(--control-h, 40px);
-  padding: 0;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--muted);
-  cursor: pointer;
-}
-#silenceRanges button[data-sil-del] svg {
-  width: 16px;
-  height: 16px;
-}
-#silenceRanges button[data-sil-del]:hover {
-  color: var(--err);
-  border-color: var(--danger-border);
-  background: var(--danger);
-}
-
-/* 发言上限：两个数字框是固定宽度的小格子，不要被 .field-inline 的 flex:1 拉满整行。 */
-#section-sendlimit .field-inline { gap: 10px; }
-#section-sendlimit .field-inline > label { white-space: nowrap; }
-#section-sendlimit .field-inline > input[type="number"] {
-  flex: 0 0 auto;
-  width: 88px;
-}
-
 /* ── 全局配置：水平分区标签 + 单列面板 ───────────────────────────────────
    标签条由 components/tabs 生成，本页只负责分区容器的间距。 */
 .config-layout {
-  grid-column: 1 / -1;
   display: flex;
   flex-direction: column;
   gap: 18px;
@@ -106,18 +72,6 @@
   min-height: 34px;
 }
 
-/* 语音库：可选文件的列表，不占满整行。 */
-.voice-list {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: 4px 12px;
-  margin-top: 10px;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface-sunken);
-}
-.voice-item { display: flex; gap: 8px; align-items: center; padding: 3px 0; font-size: 13px; }
 @media (max-width: 900px) {
   /* 窄屏标签横向滚动，不折行挤成两排。 */
   #configTabs { overflow-x: auto; scrollbar-width: none; }
@@ -131,9 +85,3 @@
   line-height: 1.7;
   margin: 0;
 }
-/* 拓展功能：语音卡由 JS 注入到这个宿主里。宿主本身是主栅格的直接子项，
-   不让它参与布局（display:contents）卡片才会按全局 22px 间距排开。 */
-#voicePanel {
-  display: contents;
-}
-

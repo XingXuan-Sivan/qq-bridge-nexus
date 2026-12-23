@@ -8,7 +8,12 @@ import path from 'node:path';
 import http from 'node:http';
 import net from 'node:net';
 import { fileURLToPath } from 'node:url';
-import { inspectSnowLumaDir, compareVersions, migrateSnowLumaData, checkSnowLumaUpdate, snowlumaLaunchSpec, migrationWarning, snowlumaDataSummary } from '../src/launcher/snowluma-install.mjs';
+import { inspectSnowLumaDir, migrateSnowLumaData, checkSnowLumaUpdate, snowlumaLaunchSpec, migrationWarning, snowlumaDataSummary } from '../src/launcher/snowluma-install.mjs';
+import { compareVersions } from '../src/lib/version.mjs';
+import { once } from 'node:events';
+import { prepareSuccessor, RESTART_EXIT, restartMode } from '../src/lib/bridge-restart.mjs';
+import { createLogStore } from '../src/observability/log-store.mjs';
+import { startStandalone } from '../src/launcher/standalone.mjs';
 import { createManagedProcess } from '../src/launcher/managed-process.mjs';
 import { startControlCenter } from '../src/launcher/control-center.mjs';
 import { CONFIG_VERSION } from '../src/config/platforms.mjs';
@@ -114,13 +119,64 @@ test('检查更新：只读 GitHub 的 latest release，给出该下载的完整
   assert.equal(r.suggestedAsset, 'SnowLuma-v1.15.0-win-x64.zip', '推荐完整版而不是 Lite');
 });
 
+test('独立启动的桥接在旧进程释放 IPC 后才接管，入口加载失败保留旧进程', async () => {
+  assert.equal(restartMode({ parent: 123 }), 'standalone');
+  assert.equal(restartMode({ supervisor: 'batch' }), 'managed');
+  assert.equal(restartMode({ supervisor: 'control' }), 'managed');
+  assert.equal(restartMode({ parent: 42, lock: { pid: 42 }, settings: { autoRestartBridge: true } }), 'managed');
+  const d = tmp();
+  const entry = path.join(d, 'next.mjs');
+  const next = path.join(d, 'active');
+  try {
+    await assert.rejects(prepareSuccessor(entry, d));
+    const lib = new URL('../src/lib/bridge-restart.mjs', import.meta.url).href;
+    fs.writeFileSync(entry, `import { waitForPredecessor } from ${JSON.stringify(lib)};
+      import fs from 'node:fs';
+      await waitForPredecessor();
+      fs.writeFileSync('active', String(process.pid));`);
+    const child = await prepareSuccessor(entry, d);
+    const done = once(child, 'exit');
+    assert.equal(fs.existsSync(next), false);
+    child.disconnect();
+    assert.equal((await done)[0], 0);
+    assert.equal(Number(fs.readFileSync(next)), child.pid);
+  } finally {
+    fs.rmSync(d, { recursive: true, force: true });
+  }
+});
+
+test('托管进程显式重启不依赖故障恢复开关，不增加崩溃计数', async () => {
+  const d = tmp();
+  const entry = path.join(d, 'managed.mjs');
+  let starts = 0;
+  fs.writeFileSync(entry, 'if (process.argv[2] === "1") process.exit(' + RESTART_EXIT + '); setInterval(() => {}, 500);');
+  const service = createManagedProcess({
+    name: 'bridge', store:createLogStore({root:path.join(d,'logs'),control:true}), requestedRestartCode: RESTART_EXIT,
+    resolveLaunch: () => ({ command: process.execPath, args: [entry, String(++starts)], cwd: d }),
+  });
+  try {
+    service.setAutoRestart(false);
+    const first = service.start();
+    assert.equal(first.ok, true);
+    for (let i = 0; i < 80 && starts < 2; i++) await sleep(50);
+    assert.equal(starts, 2);
+    assert.ok(service.running);
+    assert.notEqual(service.snapshot().pid, first.pid);
+    assert.equal(service.snapshot().restarts, 0);
+  } finally {
+    await service.stop();
+    fs.rmSync(d, { recursive: true, force: true });
+  }
+});
+
 test('子进程管理：捕获输出、脱敏、按需自动重启、停止', async () => {
   const d = tmp();
   const script = path.join(d, 'child.mjs');
   fs.writeFileSync(script, "console.log('hello password=hunter2'); console.error('oops'); setTimeout(() => process.exit(Number(process.env.CODE ?? 0)), 150);");
   let code = '3';
+  const store = createLogStore({ root:path.join(d,'logs'), control:true });
   const p = createManagedProcess({
-    name: 't', logDir: path.join(d, 'logs'),
+    name: 't', store,
     redact: (s) => s.replace(/password=\S+/, 'password=***'),
     resolveLaunch: () => ({ command: process.execPath, args: [script], cwd: d, env: { CODE: code } }),
     shouldRestart: ({ code: c }) => c !== 0,
@@ -128,7 +184,7 @@ test('子进程管理：捕获输出、脱敏、按需自动重启、停止', as
   assert.equal(p.start().ok, true);
   assert.equal(p.start().ok, false, '不重复启动');
   await sleep(700);
-  const lines = p.linesSince(0).map((l) => `${l.stream}:${l.text}`);
+  const lines = (await store.query()).rows.map(l => l.channel+':'+l.message);
   assert.ok(lines.includes('stdout:hello password=***'), lines.join('|'));
   assert.ok(lines.includes('stderr:oops'));
   assert.ok(p.snapshot().restartPending, '非零退出后排队自动重启');
@@ -144,6 +200,37 @@ test('子进程管理：捕获输出、脱敏、按需自动重启、停止', as
   const s = await p.stop();
   assert.equal(s.ok, true);
   assert.equal(p.running, false);
+});
+
+test('采集保留原行与来源时间，未知级别不能按通道判断', async () => {
+  const d = tmp();
+  const script = path.join(d, 'clock.mjs');
+  fs.writeFileSync(script, [
+    "console.log('12:34:56 [bridge] hello');",
+    "console.log('12:34:56 你好，今天吃什么');",
+    'console.error(\'12:35:01 [bridge] 出错了\');',
+    "console.log(JSON.stringify({ pl: 1, seq: 1, time: 1796400021381, level: 'warn', msg: '上游连接失败' }));",
+    'setInterval(() => {}, 1000);',
+  ].join('\n'));
+  const store = createLogStore({ root:path.join(d,'logs'), control:true });
+  const p = createManagedProcess({ name: 'clock', store, resolveLaunch: () => ({ command: process.execPath, args: [script], cwd: d }) });
+  assert.equal(p.start().ok, true);
+  await sleep(800);
+  p.note('启动完成');
+  try {
+    const {rows} = await store.query({source:'clock'});
+    const item = rows.find(row=>row.message === '[bridge] hello');
+    assert.equal(item.raw,'12:34:56 [bridge] hello');
+    assert.equal(new Date(item.time).toTimeString().slice(0,8),'12:34:56');
+    assert.ok(rows.some(row=>row.message === '12:34:56 你好，今天吃什么'));
+    const json = rows.find(row=>row.message==='上游连接失败');
+    assert.equal(Date.parse(json.time),1796400021381);
+    assert.equal(json.level,'WARN');
+    assert.equal(rows.find(row=>row.channel==='stderr').level,'UNKNOWN');
+  } finally { await p.stop(); await store.close(); }
+  const history = createLogStore({root:path.join(d,'logs'),control:true});
+  assert.equal((await history.query({source:'clock'})).rows.filter(row=>row.raw?.includes('[bridge] hello')).length,1);
+  await history.close();
 });
 
 // ── 控制中心 HTTP（临时项目根目录 + 假桥接）──────────────────────────────────
@@ -185,7 +272,7 @@ async function withCenter(fn, { config = null } = {}) {
   fs.mkdirSync(path.join(d, 'node_modules'));
   if (config) fs.writeFileSync(path.join(d, 'config.json'), JSON.stringify(mergeConfig(BASE_CONFIG, config)));
   const fake = path.join(d, 'fake-bridge.mjs');
-  fs.writeFileSync(fake, "console.log('fake bridge up'); if (process.env.QQ_BRIDGE_SUPERVISED !== '1') process.exit(9); setInterval(() => {}, 1000);");
+  fs.writeFileSync(fake, "console.log('fake bridge up'); if (process.env.QQ_BRIDGE_SUPERVISED) process.exit(9); setInterval(() => {}, 1000);");
   const cc = await startControlCenter({ open: false, port: 0, root: d, bridgeEntry: fake, installSignalHandlers: false, exitOnShutdown: false, log: () => {} });
   const T = { 'x-control-token': cc.token };
   try { await fn({ cc, d, T, port: cc.port }); } finally { await cc.shutdown('test'); }
@@ -213,6 +300,23 @@ test('控制中心：与控制台共用 /shared/tokens.css 与 theme-boot.js（�
     assert.match(css.headers['content-type'], /^text\/css/);
     assert.equal(css.text, fs.readFileSync(path.join(root, 'public', 'console', 'css', 'tokens.css'), 'utf8'));
 
+    const visited = new Set();
+    async function checkModule(pathname) {
+      if (visited.has(pathname)) return;
+      visited.add(pathname);
+      const asset = await req(port, 'GET', pathname);
+      assert.equal(asset.status, 200, pathname);
+      assert.match(asset.headers['content-type'], /javascript/);
+      for (const [,dep] of asset.text.matchAll(/^import .* from ['"](.+?)['"]/gm)) {
+        await checkModule(new URL(dep,'http://localhost'+pathname).pathname);
+      }
+    }
+    await checkModule('/control-center/app.js');
+    assert.ok(visited.has('/shared/components/terminal/terminal.js'));
+    const html = await req(port,'GET','/');
+    for (const [,href] of html.text.matchAll(/href="(\/shared\/[^"]+\.css)"/g)) {
+      assert.equal((await req(port,'GET',href)).status,200,href);
+    }
     const boot = await req(port, 'GET', '/shared/theme-boot.js');
     assert.equal(boot.status, 200);
     assert.match(boot.headers['content-type'], /javascript/);
@@ -246,8 +350,8 @@ test('控制中心：有配置时启动/停止桥接，日志可读', async () =
     const s = await req(port, 'POST', '/api/bridge/start', { body: {}, headers: T });
     assert.equal(s.body.ok, true, JSON.stringify(s.body));
     await sleep(500);
-    const logs = await req(port, 'GET', '/api/logs?source=bridge&after=0', { headers: T });
-    assert.ok(logs.body.lines.some((l) => l.text === 'fake bridge up'), JSON.stringify(logs.body.lines.map((l) => l.text)));
+    const logs = await req(port, 'POST', '/api/ops/logs/query', { headers:T, body:{} });
+    assert.ok(logs.body.rows.some((l) => l.message === 'fake bridge up'), JSON.stringify(logs.body.rows.map((l) => l.message)));
     const stop = await req(port, 'POST', '/api/bridge/stop', { body: {}, headers: T });
     assert.equal(stop.body.ok, true);
     assert.equal(cc.bridge.running, false);
@@ -263,9 +367,9 @@ test('控制中心：命令行是固定命令集，不能执行任意程序', as
     }
     assert.equal(fs.existsSync(marker), false);
     await req(port, 'POST', '/api/command', { body: { text: 'help' }, headers: T });
-    const logs = await req(port, 'GET', '/api/logs?source=bridge&after=0', { headers: T });
-    assert.ok(logs.body.lines.some((l) => l.text.includes('不是系统终端')));
-    assert.ok(logs.body.lines.some((l) => l.text.includes('未知命令')));
+    const logs = await req(port, 'POST', '/api/ops/logs/query', { headers:T, body:{} });
+    assert.ok(logs.body.rows.some((l) => l.message.includes('不是系统终端')));
+    assert.ok(logs.body.rows.some((l) => l.message.includes('未知命令')));
     assert.equal(cc.bridge.running, false);
   });
 });
@@ -305,7 +409,7 @@ test('控制中心：选择目录时同步 config.json 的用户侧平台 homeDi
 test('L6：AI 可达的代码里没有 SnowLuma 进程控制；控制中心不下载/不解压/不自动启动 SnowLuma', () => {
   const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
   const code = (p) => read(p).split('\n').filter((l) => !/^\s*(\/\/|\*)/.test(l)).join('\n');
-  for (const f of ['src/bridge.js', 'src/mcp/bridge.mjs', 'src/mcp/platform.mjs', 'src/bridge-extensions.js']) {
+  for (const f of ['src/bridge-runtime.js', 'src/mcp/bridge.mjs', 'src/mcp/platform.mjs', 'src/bridge-extensions.js']) {
     const c = code(f);
     for (const bad of ['launcher.bat', 'snowlumaLaunchSpec', 'launcher/', 'start_snowluma', 'stop_snowluma', 'napcatLaunchSpec', 'napcat-launch', '--no-sandbox']) {
       assert.ok(!c.includes(bad), `${f} 不得包含「${bad}」（AI 可达路径不得控制 SnowLuma 进程）`);
@@ -326,12 +430,13 @@ test('L6：AI 可达的代码里没有 SnowLuma 进程控制；控制中心不�
   assert.ok(cc.includes("shouldRestart: () => false, // 不自动拉起 SnowLuma"), 'SnowLuma 崩溃后不自动重启');
 });
 
-test('控制中心：「打开桥接控制台」在桥接卡片里（启动与重启之间），令牌只经鉴权的 POST 交给页面', async () => {
+test('控制中心：「打开桥接控制台」在桥接卡片里（启停与重启之后），令牌只经鉴权的 POST 交给页面', async () => {
   const html = fs.readFileSync(path.join(root, 'public', 'control-center', 'index.html'), 'utf8') + '\n' + fs.readFileSync(path.join(root, 'public', 'control-center', 'app.js'), 'utf8');
   const head = html.slice(html.indexOf('<header'), html.indexOf('</header>'));
   assert.ok(!head.includes('打开桥接控制台'), '顶栏不再放这个按钮');
-  const iStart = html.indexOf('id="bridgeStart"'); const iOpen = html.indexOf('id="consoleOpen"'); const iRestart = html.indexOf('id="bridgeRestart"');
-  assert.ok(iStart > 0 && iStart < iOpen && iOpen < iRestart, '按钮顺序：启动桥接 → 打开桥接控制台 → 重启');
+  const iToggle = html.indexOf('id="bridgeToggle"'); const iRestart = html.indexOf('id="bridgeRestart"'); const iOpen = html.indexOf('id="consoleOpen"');
+  assert.ok(iToggle > 0 && iToggle < iRestart && iRestart < iOpen, '按钮顺序：启动/停止 → 重启 → 打开桥接控制台');
+  assert.ok(!html.includes('id="bridgeStart"') && !html.includes('id="bridgeStop"'), '启停合并成一个按钮，不再有两个 id');
   assert.ok(html.includes('id="consoleManual"'), '保留手动输入令牌的入口');
   assert.ok(!/localStorage\.setItem\([^)]*console/i.test(html), '控制中心页面不保存桥接令牌');
   await withCenter(async ({ port, T }) => {
@@ -360,22 +465,23 @@ test('桥接控制台 401 门页：public/console/gate/ 整页文档、外链脚
   assert.match(page, /href="\/console\/gate\/gate\.css"/, '门页私有样式与页面同目录');
   const js = fs.readFileSync(path.join(gateDir, 'gate.js'), 'utf8');
   assert.match(js, /location\.hash/, '记住上一页 hash');
-  assert.match(js, /'\/\?token=' \+ encodeURIComponent\((?:saved|value)\) \+ hash/, '令牌拼回 URL 时带上 hash');
-  assert.match(js, /manual/, '手动入口跳过自动尝试');
-  assert.match(js, /localStorage\.removeItem\('consoleToken'\)/, '被拒的令牌要清掉');
+  assert.match(js, /'\/\?token=' \+ encodeURIComponent\(value\) \+ hash/, '令牌拼回 URL 时带上 hash');
+  assert.ok(!/localStorage/.test(js), '门页不保存令牌（浏览器只靠 HttpOnly cookie）');
+  assert.ok(!/reauth/.test(js), '没有 reauth 中转（前端不再自带令牌，也就不存在令牌失效循环）');
   assert.match(js, /history\.replaceState/, '失效令牌从地址栏抹掉（hash 保留）');
-  const src = fs.readFileSync(path.join(root, 'src', 'bridge.js'), 'utf8');
+  const src = fs.readFileSync(path.join(root, 'src', 'bridge-runtime.js'), 'utf8');
   assert.ok(!src.includes('<title>需要令牌</title>'), 'bridge.js 不再内联登录页 HTML');
   assert.match(src, /'console', 'gate', 'index\.html'/, '401 读取静态门页');
-  assert.match(src, /Set-Cookie/, '页面鉴权成功后种 cookie（刷新不再回门页）');
-  assert.match(src, /HttpOnly; SameSite=Strict/, 'cookie 仅页面导航可用、脚本读不到');
+  assert.match(src, /Set-Cookie/, '鉴权成功后种 cookie（刷新不再回门页）');
+  assert.match(src, /HttpOnly; SameSite=Strict/, 'cookie 脚本读不到、跨站不带');
   assert.match(src, /Max-Age=2592000/, 'cookie 30 天滑动续期');
-  assert.match(src, /forceGate/, 'reauth=1 时即使 cookie 有效也强制回门页，避免 401 循环');
-  assert.match(js, /reauth/, '会话内 401 跳回门页（不再弹原生 prompt）');
-  assert.match(js, /登录状态已失效/, '门页区分「换过令牌」与「会话失效」');
+  assert.ok(!src.includes('forceGate'), '没有「强制回门页」分支：令牌只有 cookie 与请求头两个来源');
+  assert.match(src, /const cookieToken = readConsoleCookie\(\);/, 'cookie 对页面与同源 API 一视同仁');
+  assert.match(js, /令牌无效或已更换/, '门页说明令牌为什么不可用');
   const apiSrc = fs.readFileSync(path.join(root, 'public', 'console', 'js', 'api.js'), 'utf8');
   assert.ok(!/prompt\(/.test(apiSrc), '控制台不再用原生 prompt 要令牌（与门页重复）');
-  assert.match(apiSrc, /\/\?reauth=1/, 'API 401 统一跳回门页');
+  assert.ok(!/localStorage/.test(apiSrc), '前端不保存令牌');
+  assert.match(apiSrc, /location\.replace\('\/' \+/, 'API 401 统一回门页');
 });
 
 test('NapCat 自动登录设置：读 webui.json 的 autoLoginAccount，结果缓存 10 分钟（避免反复触发 macOS「访问其他 App 的数据」）', async () => {
@@ -479,8 +585,8 @@ test('控制中心：服务注册表通用化（内置四项自动补齐、自�
     const svc = st.body.services.find((s) => s.id === 'zz-svc');
     assert.equal(svc.running, true);
     assert.ok(svc.pid > 0 && svc.kindLabel === '自定义服务');
-    const logs = await req(port, 'GET', '/api/services/zz-svc/logs', { headers: T });
-    assert.match(logs.body.lines.map((l) => l.text).join('\n'), /svc-hello/);
+    const logs = await req(port, 'POST', '/api/ops/logs/query', { headers:T, body:{source:'service-zz-svc'} });
+    assert.match(logs.body.rows.map((l) => l.message).join('\n'), /svc-hello/);
 
     const stopped = await req(port, 'POST', '/api/services/zz-svc/stop', { headers: T, body: {} });
     assert.equal(stopped.body.ok, true);
@@ -502,4 +608,68 @@ test('控制中心：服务注册表通用化（内置四项自动补齐、自�
     const noCmd = await req(port, 'POST', '/api/services', { headers: T, body: { id: 'zz-x' } });
     assert.equal(noCmd.status, 400);
   });
+});
+
+test('启动日志：始终只给令牌文件位置', async () => {
+  const d = tmp();
+  const first = [];
+  const cc1 = await startControlCenter({ open: false, port: 0, root: d, installSignalHandlers: false, exitOnShutdown: false, log: (m) => first.push(m) });
+  const token = cc1.token;
+  await cc1.shutdown('test');
+  const firstText = first.join('\n');
+  assert.match(firstText, /^WebUI 地址：\n\t内网：http:\/\/127\.0\.0\.1:\d+$/m, '地址块只有地址行');
+  assert.ok(!firstText.includes('\t令牌：'), '令牌不得混进地址块');
+  assert.ok(firstText.includes('控制台令牌保存在 state/control-center-token'));
+  assert.ok(!firstText.includes(token));
+
+  const second = [];
+  const cc2 = await startControlCenter({ open: false, port: 0, root: d, installSignalHandlers: false, exitOnShutdown: false, log: (m) => second.push(m) });
+  await cc2.shutdown('test');
+  const secondText = second.join('\n');
+  assert.ok(secondText.includes('控制台令牌保存在 state/control-center-token'), '之后只说存放位置');
+  assert.ok(!secondText.includes(token), '之后不得再出现令牌原文');
+});
+
+test('控制中心：多行输出的制表符按终端制表位展开（正文独立成块，tab-size 8）', () => {
+  const app = fs.readFileSync(path.join(root, 'public', 'control-center', 'app.js'), 'utf8');
+  assert.match(app,/logViewer\(/);
+  for (const name of ['plTerm','snowTerm','napTerm','svcTerm']) assert.ok(app.includes("attachLog('"+name+"'"));
+  const reader = fs.readFileSync(path.join(root,'public','console','components','terminal','log-reader.js'),'utf8');
+  assert.match(reader, /terminalLineHtml\(/, '统一使用终端行组件');
+  const css = fs.readFileSync(path.join(root, 'public', 'console', 'components', 'terminal', 'terminal.css'), 'utf8');
+  assert.match(css, /tab-size:\s*8/, '制表位要和真实终端一致（8 列）');
+  assert.match(css, /\.terminal-line\s*\{[^}]*display:\s*flex/, '日志行要分成时间列与正文列');
+  assert.match(css, /\.terminal-text[^{]*\{[^}]*white-space:\s*pre-wrap/, '正文自己保留换行');
+});
+
+test('不复存在的东西不留残迹：QQ_BRIDGE_SUPERVISED 已从启动链里彻底删除', () => {
+  const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) return walk(p);
+    return /\.(mjs|js)$/.test(e.name) ? [p] : [];
+  });
+  const self = fileURLToPath(import.meta.url);
+  const hits = ['src', 'public', 'scripts']
+    .flatMap((d) => walk(path.join(root, d)))
+    .filter((f) => f !== self)
+    .filter((f) => fs.readFileSync(f, 'utf8').includes('QQ_BRIDGE_SUPERVISED'));
+  assert.deepEqual(hits, [], `还有文件引用已删除的变量：${hits.join('、')}`);
+});
+
+test('独立入口在业务模块加载前采集双流、IPC 事件及退出尾行', async t => {
+  const dir = tmp();
+  t.after(() => fs.rmSync(dir, {recursive:true,force:true}));
+  const entry = path.join(dir,'fake.mjs');
+  fs.writeFileSync(entry, [
+    "process.stdout.write('独立启动中\\n')",
+    "process.send({kind:'nexus-log',event:{event:'check',message:'业务就绪',level:'INFO'}})",
+    "process.stderr.write('无换行的结尾')",
+  ].join('\n'));
+  assert.equal(await startStandalone({root:dir,entry,output:()=>true}),0);
+  const reader = createLogStore({root:path.join(dir,'state','logs')});
+  const {rows} = await reader.query();
+  for (const msg of ['独立启动中','业务就绪','无换行的结尾']) {
+    assert.equal(rows.filter(row=>row.message===msg).length,1);
+  }
+  await reader.close();
 });

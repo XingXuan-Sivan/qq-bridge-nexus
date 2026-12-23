@@ -2,7 +2,7 @@
 //
 // 前缀从**测试类源码**里抽取（test- / probe- / verify- / scan- / audit- / clean- 开头的文件，
 // 以及 *-test.js），不维护清单：新写测试写完就被覆盖。非测试文件里出现的 os.tmpdir() 路径
-// 不算我们的夹具——例如 src/voice-core.js 只是读 voice-probe，那是同生态另一个项目写的。
+// 不算我们的夹具——例如 builtin-plugins/media-av/audio.mjs 只是读 voice-probe，那是同生态另一个项目写的。
 //
 // 安全约束：只在 os.tmpdir() 下删；前缀必须 ≥4 字符且含 '-'；逐个打印被删路径。
 // 用法：--dry-run 只报告不删除。

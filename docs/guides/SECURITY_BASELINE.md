@@ -52,23 +52,23 @@
 | 会话令牌防外发 | `redactKnownTokensOnly()` + `onebotSend()` | 所有已知 agent token 在发送前脱敏；文本里若仍出现已知令牌则**直接抛错不发** |
 | CQ 注入 | `onebotSend()` | 出站文本一律包成 `{type:'text'}` 段并做 `[CQ:` → `[CQ：` 转义，杜绝 CQ 码注入 |
 | @ 限制 | `onebotSend()` | `atUserId` 只接受正整数，禁止 `@all` |
-| 发送限流 | 平台调度 `budget.sendPerMinute / sendPerHour` / `voice.*` / 平台行为 `sticker.collect*` | 每分钟/每小时硬上限，超限拒绝并退避；限速是账号级保护，不进行为层 |
+| 发送限流 | 平台调度 `budget.sendPerMinute / sendDelayCapMs` / `voice.*` / 平台行为 `sticker.collect*` | 按平台最近 60 秒发送密度调整间隔，达到分钟阈值后仍按序发送。工具循环由 Agent 管理，部署时核对执行体的调用限制 |
 
 ### 4. 控制台（本机最高权限入口）
 
 | 机制 | 位置 | 行为 |
 | --- | --- | --- |
 | 只监听回环 | `server.listen(port, bindHost)` | 默认 `127.0.0.1`；只有 `config.access.bind` 显式改成 `0.0.0.0` 才对外监听，且启动日志打警告 |
-| 令牌门 | 请求最前面 | **所有**路由（读+写）都要 `x-console-token` 或 `?token=`；未配置时启动自动生成 192 bit 随机值 |
+| 令牌门 | 请求最前面 | **所有**路由（读+写）都要令牌：页面用 `?token=` 换 HttpOnly cookie，之后页面与同源 API 认 cookie，脚本 / MCP / 控制中心内部转发用 `x-console-token` 头；`?token=` 只用于打开页面，不被 API 接受。未配置时启动自动生成 192 bit 随机值 |
 | 定长比较 | `crypto.timingSafeEqual` | 比较前先比长度，避免 `!==` 短路带来的时延侧信道 |
-| Host 校验 | 请求最前面 | 默认只认 `127.0.0.1:<port>` / `localhost:<port>` / `[::1]:<port>`；`config.access.publicHosts` 登记的域名额外放行（DNS rebinding 硬化仍成立：攻击者域名不在白名单） |
+| Host 校验 | 请求最前面 | 回环只认主机名（`127.0.0.1` / `localhost` / `[::1]` 带任何端口都算本机，本地反代与端口转发不改身份）；`config.access.publicHosts` 登记的域名额外放行（DNS rebinding 硬化仍成立：攻击者域名不在白名单） |
 | 失败限流 | 令牌校验后 | 连续失败超过 `access.failedAuthLimit`（默认 10）返回 429 + `Retry-After`；窗口 300 秒，鉴权成功即清零 |
 | CSRF | 非 GET 请求 | 必须 `content-type: application/json`；若带 `Origin`，其 host 必须命中同一份白名单且 scheme 与 `access.publicScheme` 一致 |
 | agent 令牌隔离 | 请求前缀白名单 | 带 `x-agent-token` 的请求默认拒绝，仅放行 `/api/status`、`/api/socialV2/*`、`/api/send/*`、`/api/images/*`、`/api/authorize/read`；管理端点（人格/提示词/思考强度/白名单/重启/令牌）一律 403 |
 | 空令牌拒绝 | `x-agent-token === ''` | 一律 403，避免"空 = 管理端"的绕过 |
 | 写操作不挂 GET | 全路由审查 | 会触发副作用的接口（表情强制同步、语音同步）一律 POST；GET 只读 |
 | 请求体限制 | `readBody()` | 声明长度或实际累计超过 1 MB → 413；30 秒读取超时 |
-| 安全响应头 | 全部响应 | `X-Frame-Options: DENY`、CSP、`nosniff`、`Referrer-Policy: no-referrer`、`Cache-Control: no-store` |
+| 安全响应头 | 全部响应 | `X-Frame-Options: DENY`、CSP、`nosniff`、`Referrer-Policy: no-referrer`、`Cache-Control: no-store`；唯一例外是插件自带页面 `/console-ext/<id>/*.html`（`SAMEORIGIN` + `frame-ancestors 'self'`，供控制台同源 iframe 打开） |
 
 ### 4.1 公网暴露（内网穿透 / 反代）的前置条件
 

@@ -26,7 +26,6 @@ test('默认配置：预算、存储天数与空组件表', () => {
   assert.equal(config.defaults.strategy, 'auto');
   assert.equal(config.storage.days, 3);
   assert.equal(config.storage.maxBytes, 512 * 1024 * 1024);
-  assert.deepEqual(config.derive.frames, { count: 6, width: 1280 });
   assert.deepEqual(config.outbound, { maxBytes: 25 * 1024 * 1024, maxItems: 4 });
   assert.deepEqual(config.kinds, {});
   assert.deepEqual(config.transformers, {});

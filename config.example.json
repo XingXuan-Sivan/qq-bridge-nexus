@@ -19,24 +19,20 @@
   "security": {
     "interceptNotify": true
   },
-  "continuity": {
-    "enabled": false
-  },
-  "admin": {
-    "enabled": false
-  },
   "approvals": {
     "notify": true,
-    "targets": ["requester", "owner", "admins"],
+    "targets": [
+      "requester",
+      "owner",
+      "admins"
+    ],
     "timeoutMin": 5,
-    "keepRecords": 200
+    "keepRecords": 200,
+    "previewMaxChars": 600
   },
   "crossGroup": {
     "enabled": false,
     "links": []
-  },
-  "slang": {
-    "enabled": false
   },
   "webSearch": {
     "provider": "auto",
@@ -49,51 +45,12 @@
     "maxResults": 8,
     "timeoutMs": 35000
   },
-  "promptBlocks": {
-    "core-stickers": {
-      "enabled": true
-    },
-    "core-skills": {
-      "enabled": true
-    },
-    "core-persona": {
-      "maxChars": 6000
-    }
-  },
-  "memory": {
-    "inject": {
-      "provider": "local-digest",
-      "maxChars": 2400,
-      "timeoutMs": 900,
-      "cacheTtlMs": 60000
-    },
-    "providers": {
-      "local-digest": {
-        "enabled": true,
-        "timeoutMs": 900
-      },
-      "soulkit": {
-        "enabled": false,
-        "baseUrl": "http://127.0.0.1:3110",
-        "maxChars": 1200,
-        "timeoutMs": 900
-      }
-    },
-    "tools": {
-      "recall": true,
-      "note": false
-    },
-    "handover": {
-      "enabled": true
-    },
-    "ingest": {
-      "enabled": false,
-      "baseUrl": "http://127.0.0.1:3110",
-      "maxQueue": 200,
-      "batchSize": 40,
-      "flushIntervalMs": 1500,
-      "timeoutMs": 5000
-    }
+  "prompt": {
+    "totalWarn": 20000,
+    "autoFold": true,
+    "refreshWakes": 30,
+    "personaInjectChars": 8000,
+    "nodes": {}
   },
   "admins": [],
   "compact": {
@@ -102,39 +59,26 @@
     "cooldownMinutes": 120,
     "idleDelayMs": 20000
   },
-  "voice": {
-    "enabled": false,
-    "dir": "audio",
-    "maxSeconds": 300,
-    "maxBytes": 20971520,
-    "maxPerMinute": 2,
-    "maxPerHour": 10,
-    "allowAbsolutePath": false,
-    "defaultVolume": 1,
-    "loudness": "normal",
-    "ffmpegPath": "",
-    "autoReadback": true
-  },
   "media": {
-    "maxBytes": 8388608,
-    "maxPixels": 64000000,
-    "maxCount": 5
+    "defaults": {
+      "strategy": "auto",
+      "budget": { "maxItems": 3, "maxBytes": 8000000, "maxPixels": 4000000 }
+    },
+    "source": { "maxBytes": 67108864, "timeoutMs": 30000 },
+    "audio": { "enabled": false, "dir": "audio" },
+    "generators": [],
+    "outbound": { "maxBytes": 26214400, "maxItems": 4 },
+    "storage": { "days": 3, "maxBytes": 536870912 }
   },
   "limits": {
-    "send": {
-      "maxSendPerMinute": 10,
-      "maxSendPerHour": 120
-    },
     "initialPromptMaxChars": 2000
   },
   "plugins": {
     "enabled": true,
-    "dir": "plugins",
     "watch": true,
     "limits": {
       "hookTimeoutMs": 2000,
-      "maxPlugins": 32,
-      "maxPromptAppendChars": 4000
+      "maxPlugins": 32
     },
     "audit": {
       "enabled": true,
@@ -145,18 +89,23 @@
       "enabled": true,
       "maxBytes": 5242880
     },
-    "filters": {
-      "inbound": false
-    },
-    "persona": {
-      "provider": null,
-      "cache": {
-        "ttlMs": 300000,
-        "minRefreshGapMs": 30000,
-        "staleMaxMs": 86400000
+    "market": {
+      "indexes": [
+        {
+          "url": "https://raw.githubusercontent.com/XingXuan-Sivan/qq-bridge-nexus/dev/market/index.json",
+          "title": "QQ Bridge 插件市场"
+        }
+      ],
+      "tools": {
+        "search": true,
+        "install": false
       }
     },
-    "plugins": {}
+    "plugins": {
+      "soulkit-memory": { "enabled": true },
+      "media-av": { "enabled": true },
+      "slang": { "enabled": false }
+    }
   },
   "scheduler": {
     "enabled": true,

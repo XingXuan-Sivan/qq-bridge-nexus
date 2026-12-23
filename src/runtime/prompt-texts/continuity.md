@@ -1,14 +1,9 @@
-（接着上面那段说。）
+<!-- if:wake.directed -->有人直接找你。<!-- /if -->
 <!-- if:wake.last_line -->
-你上一句：「{{ wake.last_line }}」
+你上次发出的消息
+{{ wake.last_line }}
 <!-- /if -->
-<!-- if:wake.has_messages -->
-期间又来了 {{ wake.unread_count }} 条消息{{ wake.exchange_note }}：
-{{ wake.messages }}
-<!-- /if -->
-<!-- if:wake.no_messages -->
-期间没有新消息。
-<!-- /if -->
-<!-- if:act.finish -->
-想接就接着说；不想接就 {{ act.finish_name }}(terminal="silent") 收尾。
-<!-- /if -->
+{{ wake.summary }}
+<!-- if:wake.messages -->{{ wake.messages }}<!-- /if -->
+<!-- if:wake.missing -->其余消息可用 {{act.snapshot}}(since={{wake.since}}) 读取。<!-- /if -->
+<!-- if:act.finish -->末次发送可带 finish=true。不发言时用 {{ act.finish_name }}(terminal="silent") 收尾。<!-- /if -->

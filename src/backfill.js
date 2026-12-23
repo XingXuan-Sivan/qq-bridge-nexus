@@ -18,7 +18,7 @@ import { backfillNoticeText } from './runtime/prompt-texts/notices/identity.mjs'
 export const BACKFILL_DEFAULTS = Object.freeze({
   enabled: true,
   gapMs: 120_000,          // 两次事件包隔了这么久，就认为中间断过
-  settleMs: 10_000,        // 恢复后等一会儿再补（连接刚恢复时可能还在抖）
+  settleMs: 3_000,         // 等账号状态与连接趋稳后再拉历史
   maxAgeMinutes: 360,      // 比这更早的消息只记下，不唤醒 AI
   maxPerConversation: 50,  // 每个会话最多补几条
   lookbackMs: 60_000,      // 从断线前最后一个事件包再往前多看一点，防止边界上的消息漏掉（重复的按消息 ID 去掉）
@@ -47,22 +47,42 @@ export function createUpstreamGapTracker({ file, gapMs = BACKFILL_DEFAULTS.gapMs
   let last = 0;
   let savedAt = 0;
   try { last = Number(JSON.parse(fs.readFileSync(file, 'utf8'))?.lastPacketAt) || 0; } catch (error) { if (error?.code !== 'ENOENT') onError(error); }
+  const unavailable = new Set();
+  let interrupted = last > 0; // 进程重启后第一包也要检查短暂断档
   function save(t) {
     try {
       atomicWriteJsonFile(file, { lastPacketAt: t });
       savedAt = t;
     } catch (error) { onError(error); }
   }
+  function notePacket(threshold = gapMs) {
+    if (unavailable.size) return null;
+    const t = now();
+    const prev = last;
+    last = t;
+    const gap = prev ? t - prev : 0;
+    const recovered = interrupted && prev > 0 && t >= prev;
+    interrupted = false;
+    if (recovered || gap > threshold) { save(t); return { since: prev, gapMs: gap }; }
+    if (t - savedAt >= 60_000) save(t);
+    return null;
+  }
   return {
-    notePacket(threshold = gapMs) {
-      const t = now();
-      const prev = last;
-      last = t;
-      const gap = prev ? t - prev : 0;
-      if (gap > threshold) { save(t); return { since: prev, gapMs: gap }; }
-      if (t - savedAt >= 60_000) save(t);
+    notePacket,
+    noteLink(source, up) {
+      if (up === false) {
+        if (!unavailable.size) {
+          if (!last) last = now();
+          save(last);
+          interrupted = true;
+        }
+        unavailable.add(source);
+      } else if (up === true && unavailable.delete(source) && !unavailable.size) {
+        return notePacket();
+      }
       return null;
     },
+    available: () => !unavailable.size,
     lastPacketAt: () => last,
   };
 }
@@ -116,12 +136,13 @@ export function selectBackfill(events, { key, since, now = Date.now(), selfId, s
   const uniq = new Set();
   for (const event of Array.isArray(events) ? events : []) {
     const t = Number(event?.time);
-    if (!Number.isFinite(t) || t < from || t > now + 60_000) continue;
+    if (event?.timeSource === 'host' || !Number.isFinite(t) || t <= 0 || t < from || t > now + 60_000) continue;
     const self = selfId ?? event?.self?.id;
-    if (self != null && String(event?.sender?.id ?? '') === String(self)) continue; // 自己发的
+    if (!self || !event?.sender?.id || String(event.sender.id) === String(self)) continue;
+    if (event.self?.id && String(event.self.id) !== String(self)) continue;
     const id = event?.message?.id;
-    if (id && (uniq.has(String(id)) || seen?.has(key, id))) continue; // 已经处理过 / 重复
-    if (id) uniq.add(String(id));
+    if (id == null || !String(id).trim() || uniq.has(String(id)) || seen?.has(key, id)) continue;
+    uniq.add(String(id));
     const ageMs = Math.max(0, now - t);
     const item = { event, timeMs: t, ageMs, tooOld: ageMs > maxAgeMs };
     if (isCommandLike(plainTextOf(event))) skippedCommands.push(item);
@@ -140,10 +161,11 @@ export function describeDuration(ms) {
 }
 
 /** 给 AI 的唤醒提示：未读里有补收的消息。 */
-export function backfillNoticeBlock({ gapMs, count, earliestAgeMs }) {
+export function backfillNoticeBlock({ gapMs, count, earliestAgeMs, directSeq, resumed }) {
   return backfillNoticeText({
     gap: describeDuration(gapMs),
     count,
     earliest: describeDuration(earliestAgeMs),
+    directSeq, resumed,
   });
 }

@@ -1,7 +1,7 @@
 // social-v1 校准：确认老形态的两件事「数值对得上」「跑起来还是那个形状」。
 //
 // v1 不是「把 v2 的参数调小」，而是另一套形态：
-//   · 触发面：任何消息都开回合（`everyMessage` + `anyMessage`），不做合批等待；
+//   · 触发面：普通消息按概率入场，不做合批等待；
 //   · 在场：一段 15–30 分钟，段内每 10–30 秒回看一次，回看不到人就不开回合；
 //   · 跳过：15% 的群聊消息故意不看（`pacing.skipProbability`）；
 //   · 送达：文本直接转发（`delivery.mode: forward`），模型不调发送工具。
@@ -89,42 +89,43 @@ function engine({ injectOk = true, openTurn } = {}) {
 }
 
 test('v1 预设与契约表一致', () => {
-  // 触发面：任何消息都算，不做概率抽样拦截（0.1 是「名字/关键词以外」的兜底抽样，仍保留）。
-  assert.equal(V1.trigger.mode, 'everyMessage');
-  assert.equal(V1.trigger.events.anyMessage, true);
+  // 触发面：直接指向优先，其余普通消息按 10% 抽样。
+  assert.equal(V1.trigger.events.anyMessage, false);
   assert.equal(V1.trigger.events.backlog, false);
   assert.equal(V1.trigger.events.silenceEnded, false);
-  assert.equal(V1.trigger.events.idle, false);
   assert.equal(V1.trigger.events.probability, 0.1);
   // 合批：v1 不等静默窗，直接开。
-  assert.deepEqual(V1.batch, { quietMs: 0, maxWaitMs: 15000 });
-  // 在场：一段 15–30 分钟、每 10–30 秒回看、observeMs=0 表示「不按静默结账」。
-  assert.deepEqual(V1.presence, { runMs: { min: 900000, max: 1800000 }, checkMs: { min: 10000, max: 30000 }, maxExchanges: 12, waitMs: 0, observeMs: 0 });
+  assert.deepEqual(V1.batch, { directMs: 0, quietMs: 0, maxWaitMs: 0 });
+  // 在场：一段 15–30 分钟、段内回看 10 到 30 秒、observeMs=0 表示「不按静默结账」、v1 不提供在场窗口。
+  assert.deepEqual(V1.presence, { followMs: 0, joinMs: 0, listenAfter: 0, shortWaitMs: 0, reviewMs: { min: 10000, max: 30000 }, runMs: { min: 900000, max: 1800000 }, observeMs: 0, quietMs: 0, requestMs: 0 });
   // 跳过与冷却：v1 有 15% 跳过，没有冷却。
-  assert.deepEqual(V1.pacing, { skipProbability: 0.15, cooldownMs: 0, replyDelayMs: { min: 2000, max: 8000 } });
-  // 预算：v1 没有唤醒预算（0 = 不限），发言上限 8/分钟、60/小时。
-  assert.deepEqual(V1.budget, { wakesPerHour: { idle: 0, warm: 0, hot: 0 }, sendPerMinute: 8, sendPerHour: 60 });
+  assert.deepEqual(V1.pacing, { hotCooldownMs: 15000, ambientIntervalMs: 0, skipProbability: 0.15, cooldownMs: 0, replyDelayMs: { min: 2000, max: 8000 } });
+  // 预算：v1 没有唤醒预算（0 = 不限），账号发送减速阈值每分钟 8 条。
+  assert.deepEqual(V1.budget, { sendDelayCapMs: 5000, wakesPerHour: 0, sendPerMinute: 8 });
   // 冷场试探：6 分钟起、25% 概率、冷却 30 分钟。
-  assert.deepEqual(V1.spin, { afterMs: 360000, probability: 0.25, cooldownMs: 1800000 });
+  assert.deepEqual(V1.spin, {
+    idle: { enabled: true, afterMs: 360000, probability: 0.25, cooldownMs: 1800000, retryAfterMs: 120000, maxProbes: 1 },
+    proactive: { enabled: true, afterMs: 1800000, probability: 0.2, intervalMs: { min: 2700000, max: 5400000 }, unansweredMs: 7200000 },
+    dynamic: { enabled: true, recentMs: 1800000, recentFactor: 0.5, nightStart: 23, nightEnd: 8, nightFactor: 0.3, hourlyCount: 5, frequentFactor: 0.3 }
+  });
   // 插话：v1 不引导、不打断。
   assert.equal(V1.steer.maxPerTurn, 0);
-  assert.equal(V1.interrupt.mode, 'off');
   // 送达：直接转发，不引用、不分条等太久。
   assert.deepEqual(V1.delivery, {
     mode: 'forward', allowQuote: false, noQuoteInPrivate: true, gapMs: { min: 1000, max: 3000 }, maxMessageChars: 500,
     mergeHalves: false, maxMessagesPerReply: 8, longGapProbability: 0.1,
   });
-  // 回合上限 60 秒，延后回话 1 分钟起。
-  assert.equal(V1.turn.maxMs, 60000);
-  assert.deepEqual(V1.turn.deferred, { enabled: true, minQuietMs: 60000, maxQuietMs: 600000 });
+  // 回合上限 60 秒；「稍后再说」只留开关，时长上下界走睡眠租约。
+  assert.equal('maxMs' in V1.turn, false);
+  assert.deepEqual(V1.turn.deferred, { enabled: true });
 
   // 解析后的引擎策略必须把「形态」带出来，而不是只把数搬过去。
   const policy = v1Policy();
   assert.equal(policy.delivery.mode, 'forward');
   assert.equal(policy.skipProbability, 0.15);
   assert.equal(policy.presence.observeMs, 0);
-  assert.deepEqual(policy.presence.checkMs, { min: 10000, max: 30000 });
-  assert.deepEqual(policy.turn.deferred, { enabled: true, minQuietMs: 60000, maxQuietMs: 600000 });
+  assert.equal(policy.presence.requestMs, 0);
+  assert.deepEqual(policy.turn.deferred, { enabled: true });
 });
 
 test('v1 的段不按静默结账，只按 runMs 硬顶', () => {
@@ -150,18 +151,7 @@ test('v1 的段不按静默结账，只按 runMs 硬顶', () => {
 });
 
 test('v1 的 checkMs：回看不到待办就不开回合，有待办下一拍再开', () => {
-  let busyOnce = false;
-  const { scheduler, clock, events, opens } = engine({
-    injectOk: false,
-    // 段里注入失败会立刻试开一次；这里让它「忙」，于是落到待办、等 checkMs 回看。
-    openTurn: () => {
-      if (!busyOnce && opens.length >= 1) {
-        busyOnce = true;
-        return { ok: false, busy: true };
-      }
-      return null;
-    },
-  });
+  const { scheduler, clock, events, opens } = engine({ injectOk: false });
   const key = 'qq:group:v1-check';
   scheduler.inbound(key, { tier: 'direct', reason: 'atMention' });
   scheduler.spoke(key, { at: clock.now(), line: '收到' });
@@ -175,7 +165,7 @@ test('v1 的 checkMs：回看不到待办就不开回合，有待办下一拍再
 
   // 段里有新消息、注入不进去、立刻试开又忙 ⇒ 记成待办，等下一拍回看再开。
   scheduler.inbound(key, { tier: 'ambient', reason: 'backlog' });
-  assert.equal(scheduler.stateOf(key).state, 'observing', '开不成先回在场态');
+  assert.equal(scheduler.stateOf(key).state, 'observing', '回看前保持在场');
   assert.equal(scheduler.stateOf(key).runPending, 1);
 
   clock.advance(scheduler.stateOf(key).runCheckAt - clock.now());
@@ -196,18 +186,17 @@ test('v1 的 15% 跳过真的按概率拦', () => {
   }
 });
 
-test('v1 的送达：forward 文案说清「直接转发、不要汇报」', () => {
+test('v1 的送达：forward 文案说清「自动转发、另发权限」', () => {
   const text = deliveryNotice('forward');
   assert.match(text, /自动转发/);
-  assert.match(text, /直接转发给会话里的人/);
-  assert.match(text, /不要输出「我已在会话里回复了」/);
+  assert.match(text, /仅在管理员从管理端明确指定另发的内容和目标时调用发送工具/);
   // 工具档与管理员通道的文案不能串味。
-  assert.match(deliveryNotice('tool'), /工具发送/);
-  assert.match(deliveryNotice(''), /管理员通道/);
+  assert.match(deliveryNotice('tool'), /文本输出不会自动发送.*发送工具/);
+  assert.match(deliveryNotice(''), /回复直接呈现给管理员/);
 
-  // 回合结束的自动转发由调度段的 delivery.mode 决定：非 forward 只记日志，forward 才发出去。
-  const src = fs.readFileSync(new URL('../src/bridge.js', import.meta.url), 'utf8');
-  assert.match(src, /if \(deliveryModeV2\(\) !== 'forward'\) \{/, '非 forward 只记内部输出');
+  // 实际事件循环与转发回执见 test-operator-replies.mjs。
+  const src = fs.readFileSync(new URL('../src/bridge-runtime.js', import.meta.url), 'utf8');
+  assert.match(src, /if \(deliveryModeV2\(key\) !== 'forward'\) \{/, '非 forward 不自动发送最终文本');
   assert.match(src, /await sendToQQ\(key, plain\);/, 'forward 时把最终文本直接发回去');
 });
 

@@ -1,6 +1,5 @@
-说话用 {{act.say}}：messages 每条单独发；点名带 mention，媒体带 media（type=image|voice|video|file）；多数发言不用引用，只有要点明回哪句才带 replyTo（一对一通常不必）。
-媒体拿到句柄就可以继续往下做，后台会把它传完，不要等它。
+用 {{act.say}} 发消息。messages 单条用字符串，多条用数组。点名带 mention，引用带 replyTo，二选一。媒体带 media。句柄表示排队，可凭 handle 查回执。仅 retryable 为真时续发，结果未知先核对，别整批重发。补答无需收尾。
 
 <!-- if:cap.reactions -->
-只想表达反应、不打算发文字时，用 reactions 挂一下（<种类>:<对象>）。
+只想表达反应时用 reactions（<种类>:<对象>）。
 <!-- /if -->

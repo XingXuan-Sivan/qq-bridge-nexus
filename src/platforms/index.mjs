@@ -9,7 +9,7 @@ import { KERNEL_SHAPES } from '../session/key.mjs';
 import {
   DEFAULT_BEHAVIOR, normalizeBehavior, normalizeBehaviorFields, behaviorFieldSpecs, applyBehaviorPatch,
 } from '../session/behavior.mjs';
-import { resolveSchedulingConfig, DEFAULT_SCHEDULING, SCHEDULING_PRESETS, schedulingPatchFromFlat, schedulingPresetDiff } from '../scheduling/config.mjs';
+import { schedulingToFlat, resolveSchedulingConfig, DEFAULT_SCHEDULING, SCHEDULING_PRESETS, schedulingPatchFromFlat, schedulingPresetDiff } from '../scheduling/config.mjs';
 import { writePlatformStyle } from '../user-side/prompt.mjs';
 
 export { behaviorFieldSpecs };
@@ -114,6 +114,30 @@ export function readPlatformActions({ root, id } = {}) {
     flags: new Set(supports.map((item) => item.id)),
     reactions
   };
+}
+
+/** 用户侧平台必备的能力位：缺了它，入站消息进不了统一管线，动作层也会少一组工具。 */
+export const REQUIRED_USER_CAPABILITIES = Object.freeze([{ id: 'inbox', label: '收消息' }]);
+
+/** 已改名的能力位：留着只为了在启动日志里点名，不提供任何兼容。 */
+const RETIRED_CAPABILITIES = Object.freeze({ inboxSnapshot: 'inbox' });
+
+/**
+ * 能力位自检：返回给人看的诊断，不做任何补救。
+ *
+ * 入参是 `readPlatformActions()` 的结果，判定纯函数——启动期与测试读同一份声明。
+ * 诊断只报不拦：缺 `inbox` 的平台仍能启动，但收不到消息这件事必须在日志里说出来。
+ */
+export function capabilityIssues({ flags } = {}) {
+  const declared = flags instanceof Set ? flags : new Set();
+  const issues = [];
+  for (const [retired, replacement] of Object.entries(RETIRED_CAPABILITIES)) {
+    if (declared.has(retired)) issues.push(`能力位 ${retired} 已改名为 ${replacement}，旧名不再生效`);
+  }
+  for (const required of REQUIRED_USER_CAPABILITIES) {
+    if (!declared.has(required.id)) issues.push(`缺少必备能力位 ${required.id}（${required.label}）：入站消息不会进入统一管线`);
+  }
+  return issues;
 }
 
 /**
@@ -333,7 +357,13 @@ export function readPlatformScheduling({ root, id } = {}) {
     const events = Array.isArray(meta.events)
       ? meta.events.map((item) => String(item ?? '').trim().toLowerCase()).filter(Boolean)
       : [];
-    const canSend = declared.includes('send');
+    // 工具表里标了 `risk: send` 的工具同样算声明了发送能力：两处都没有才按「只能文本直发」降级（R1）。
+    const toolRisks = (() => {
+      const doc = readYaml(toolsFile);
+      const list = Array.isArray(doc?.tools) ? doc.tools : [];
+      return list.map((item) => String(item?.risk ?? '').trim().toLowerCase()).filter(Boolean);
+    })();
+    const canSend = declared.includes('send') || toolRisks.includes('send');
     // 档案里显式写的 preset 优先（config 侧保证），这里只给「没写时」的建议值。
     const result = resolveSchedulingConfig(raw, { preset: canSend ? undefined : 'social-v1', source: `平台「${platformId}」的 scheduling` });
     result.capabilities = declared;
@@ -463,6 +493,46 @@ export function writePlatformScheduling({ root = PLATFORMS_ROOT, id, preset, val
   }
   writeFileAtomic(file, next.join('\n'));
   return readPlatformScheduling({ root, id: platformId });
+}
+
+// 迁移前解析每一份档案，配置文件最后写入。中断后可用原始设置重新执行。
+export function migrateMessageInjection({ root, configFile }) {
+  if (!fs.existsSync(configFile)) return;
+  const original = fs.readFileSync(configFile, 'utf8');
+  const file = JSON.parse(original.replace(/^\uFEFF/, ''));
+  const context = file?.socialV2?.context;
+  if (!context) return;
+  const keys = Object.keys(DEFAULT_SCHEDULING.messageInjection).filter(k => Object.hasOwn(context, k));
+  if (!keys.length) return;
+  const values = Object.fromEntries(keys.map(k => [k, context[k]]));
+  const plans = listPlatforms({ root }).map(({ id }) => {
+    const target = path.join(root, id, 'platform.yml');
+    const before = fs.readFileSync(target, 'utf8');
+    const raw = YAML.parse(before)?.scheduling ?? {};
+    const { config, preset, problems } = resolveSchedulingConfig({
+      preset: readPlatformScheduling({ root, id }).preset, ...raw, messageInjection: { ...values, ...raw.messageInjection },
+    });
+    if (problems.length) throw new Error(problems.join(' / '));
+    return { id, target, before, config, preset };
+  });
+  if (!plans.length) throw new Error('消息注入迁移找不到用户平台');
+  const changed = [];
+  try {
+    for (const plan of plans) {
+      if (fs.readFileSync(plan.target, 'utf8') !== plan.before) throw new Error('平台档案发生变更');
+      const result = writePlatformScheduling({ root, id: plan.id, preset: plan.preset, values: schedulingToFlat(plan.config) });
+      changed.push(plan);
+      if (result.problems.length || JSON.stringify(result.config.messageInjection) !== JSON.stringify(plan.config.messageInjection)) {
+        throw new Error('平台消息注入校验未通过 ' + plan.id);
+      }
+    }
+    if (fs.readFileSync(configFile, 'utf8') !== original) throw new Error('全局配置发生变更');
+    for (const key of keys) delete context[key];
+    writeFileAtomic(configFile, JSON.stringify(file, null, 2) + '\n');
+  } catch (error) {
+    for (const plan of changed.reverse()) writeFileAtomic(plan.target, plan.before);
+    throw error;
+  }
 }
 
 export function loadPlatform({ root, id } = {}) {  const list = listPlatforms({ root });

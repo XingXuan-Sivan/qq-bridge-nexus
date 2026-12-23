@@ -7,7 +7,7 @@ import {
   buildResearchPrompt,
   buildSlangContext,
   SLANG_STATUS,
-} from '../src/slang-learner.js';
+} from '../builtin-plugins/slang/learn.mjs';
 
 let passed = 0;
 function ok(name) {

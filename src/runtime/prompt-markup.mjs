@@ -122,10 +122,10 @@ function readAttrs(src, from, onBad) {
 
 /**
  * @param {string} text
- * @param {{ kind?: 'asset' | 'assembly' }} [opts]
+ * @param {{ kind?: 'asset' | 'assembly', knownTags?: Set<string> | null }} [opts]
  * @returns {{ ok: boolean, nodes: object[], errors: object[] }}
  */
-export function parseMarkup(text, { kind = 'asset' } = {}) {
+export function parseMarkup(text, { kind = 'asset', knownTags = null } = {}) {
   const src = typeof text === 'string' ? text : '';
   const starts = buildLineStarts(src);
   const errors = [];
@@ -230,7 +230,7 @@ export function parseMarkup(text, { kind = 'asset' } = {}) {
   }
 
   if (kind === 'asset') checkAssetLayers(root, fail);
-  if (kind === 'assembly') checkAssemblyShape(root, fail);
+  if (kind === 'assembly') checkAssemblyShape(root, fail, knownTags);
 
   const ok = errors.every((error) => error.code === 'self-closing');
   return { ok, nodes: root.children, errors };
@@ -257,15 +257,18 @@ function checkAssetLayers(root, fail) {
   }, root);
 }
 
-function checkAssemblyShape(root, fail) {
+function checkAssemblyShape(root, fail, knownTags = null) {
+  const allowed = (tag) => isPromptTag(tag) || (knownTags ? knownTags.has(tag) : false);
   const outers = root.children.filter((node) => node.tag === OUTER_TAG);
   if (outers.length !== 1) {
     fail('outer-missing', 1, { tag: OUTER_TAG });
     return;
   }
   for (const child of outers[0].children) {
-    if (!isPromptTag(child.tag)) fail('unknown-tag', child.line, { tag: child.tag });
+    if (!allowed(child.tag)) fail('unknown-tag', child.line, { tag: child.tag });
   }
+  // 更深的层级是块自己的目录（例如 `<identity>` 里的 `<identity-rule>`），只要标签合法、正确闭合即可，
+  // 不要求逐层登记：登记的是「注入了哪些块」，块内部怎么分段由块自己决定。
 }
 
 /** 某个节点内部的原文（保留内层标签），用于把资产里的投递层切出来。 */

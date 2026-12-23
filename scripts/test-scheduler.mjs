@@ -16,10 +16,10 @@ import http from 'node:http';
 import { zonedParts, zonedToUtc, dateKey, describeInstant, utcOffsetLabel } from '../src/scheduler/time.js';
 import { normalizeSchedule, nextOccurrence, previewOccurrences, minutesForDay, describeSchedule, parseCron } from '../src/scheduler/schedule.js';
 import { createScheduler, normalizeSettings, inQuietHours, DEFAULT_LIMITS } from '../src/scheduler/engine.js';
-import { parseRemindCommand, formatTaskList } from '../src/scheduler/commands.js';
+import { createRemindCommands } from '../src/commands/remind.mjs';
 import { createScheduledNoteStore, scheduledPromptBlock } from '../src/scheduler/notes.js';
 import { bridgeHarness } from './audit-bridge-harness.mjs';
-import { readConsoleSource } from './console-source.mjs';
+import { consoleSourcePaths, readConsoleSource } from './console-source.mjs';
 // 引擎的「每群上限 / 免打扰只对群生效」用 isGroupKey(target) 判定；不先登记文法
 // 它就一律返回 false，群目标会被当成私聊处理。
 import './fixtures/session-grammar.mjs';
@@ -199,19 +199,46 @@ test('③ 引擎：执行、错过、限额、免打扰、满次停用、持久�
   assert.equal(sch.catchUpOnStart().length, 1);
 });
 
-test('④ /remind 命令解析', () => {
-  const ctx = { now: at('2026-10-21T08:00:00Z'), tz: BJ };
-  assert.deepEqual(parseRemindCommand('/remind', ctx), { action: 'help' });
-  assert.deepEqual(parseRemindCommand('/remind list', ctx), { action: 'list' });
-  assert.deepEqual(parseRemindCommand('/remind del 3', ctx), { action: 'delete', id: 3 });
-  assert.deepEqual(parseRemindCommand('/remind add daily 06:00,22:00 早上好', ctx).task, { name: '早上好', schedule: { type: 'daily', times: ['06:00', '22:00'] }, kind: 'text', text: '早上好' });
-  assert.deepEqual(parseRemindCommand('/remind add in 2h 喝水', ctx).task.schedule, { type: 'once', date: '2026-10-21', time: '18:00' }, '「2 小时后」按北京时间换算');
-  const r = parseRemindCommand('/remind add random 3 09:00-22:00 ai 随便聊一句', ctx).task;
-  assert.equal(r.kind, 'ai'); assert.equal(r.instruction, '随便聊一句'); assert.equal(r.schedule.count, 3);
-  assert.match(parseRemindCommand('/remind add weekly 8 08:00 x', ctx).error, /1=周一/);
-  assert.match(parseRemindCommand('/remind add daily 06:00', ctx).error, /内容/);
-  assert.equal(parseRemindCommand('普通消息', ctx), null);
-  assert.match(formatTaskList([]), /还没有定时任务/);
+test('④ /remind 命令', async () => {
+  const created = [];
+  const fake = {
+    listTasks: () => [],
+    createTask: (task) => {
+      created.push(task);
+      return { id: created.length, name: task.name, scheduleText: '排期文本', nextRunText: '下次文本', ...task };
+    },
+    deleteTask: (id) => ({ id, name: '喝水' }),
+    setEnabled: (id) => ({ id, name: '喝水', nextRunText: '下次文本' }),
+    runNow: async (id) => ({ outcomes: [{ target: 'qq:private:1', status: 'sent' }] }),
+  };
+  const commands = createRemindCommands({ scheduler: fake, ownerKey: () => 'qq:private:1', tz: () => BJ, now: () => at('2026-10-21T08:00:00Z') });
+  const run = async (path, arg) => {
+    const command = commands.find((item) => item.path.join(' ') === path);
+    assert.ok(command?.handler, `${path} 应有 handler`);
+    return command.handler({ arg, text: `/${path} ${arg ?? ''}`.trim() });
+  };
+
+  assert.match((await run('remind list')).text, /还没有定时任务/);
+  assert.match((await run('remind del', '3')).text, /已删除 #3/);
+  assert.match((await run('remind del', 'x')).text, /要写任务编号/);
+
+  await run('remind add daily', '06:00,22:00 早上好');
+  assert.deepEqual(created.at(-1).schedule, { type: 'daily', times: ['06:00', '22:00'] });
+  assert.equal(created.at(-1).kind, 'text');
+  assert.equal(created.at(-1).targets[0], 'qq:private:1');
+
+  await run('remind add in', '2h 喝水');
+  assert.deepEqual(created.at(-1).schedule, { type: 'once', date: '2026-10-21', time: '18:00' }, '「2 小时后」按北京时间换算');
+
+  await run('remind add random', '3 09:00-22:00 ai 随便聊一句');
+  assert.equal(created.at(-1).kind, 'ai');
+  assert.equal(created.at(-1).instruction, '随便聊一句');
+  assert.equal(created.at(-1).schedule.count, 3);
+
+  assert.match((await run('remind add weekly', '8 08:00 x')).text, /用法：/);
+  assert.match((await run('remind add daily', '06:00')).text, /要发的内容/);
+  assert.equal(commands.find((item) => item.path.join(' ') === 'remind add').handler, undefined, 'remind add 是纯组节点');
+
   const notes = createScheduledNoteStore();
   notes.add('k', { taskId: 1, name: 'n', instruction: '发个表情包', whenText: 'x' });
   assert.match(scheduledPromptBlock(notes.peek('k')), /定时任务[\s\S]*发个表情包/);
@@ -242,14 +269,14 @@ test('⑤ 桥接：/remind 不进模型、到点发文字、AI 来说带上任�
     await h.handleIncoming('private', 123, ownerPm('/remind add daily 06:00 早上好'), h.cfg);
     await settle();
     assert.equal(h.calls.prompts.length, before, '/remind 不交给模型');
-    const reply = h.calls.sent.filter((x) => x.kind === 'private').map((x) => String(x.text)).join('\n');
+    const reply = h.calls.outbound.filter((x) => x.kind === 'private').map((x) => String(x.text)).join('\n');
     assert.match(reply, /已登记 #1：每天 06:00/);
     // 到点：固定文字发给管理员
     const task = h.scheduler.getTask(1);
     task.nextRunAt = Date.now() - 1000;
-    const sentBefore = h.calls.sent.length;
+    const sentBefore = h.calls.outbound.length;
     await h.scheduler.tick();
-    assert.ok(h.calls.sent.slice(sentBefore).some((x) => x.kind === 'private' && String(x.text) === '早上好'), '到点发出固定文字');
+    assert.ok(h.calls.outbound.slice(sentBefore).some((x) => x.kind === 'private' && String(x.text) === '早上好'), '到点发出固定文字');
     // 叫 AI 来说：唤醒提示词带上任务（先关掉定时任务免打扰，测试不能依赖跑测试时的北京时间）
     h.scheduler.updateSettings({ limits: { quietEnabled: false } }, { source: 'console' });
     const ai = h.scheduler.createTask({ name: '陪聊', kind: 'ai', instruction: '随便发个可爱的表情包', schedule: { type: 'daily', times: ['09:00'] }, targets: ['qq:group:456'] }, { source: 'console' });
@@ -268,13 +295,13 @@ test('⑤ 桥接：/remind 不进模型、到点发文字、AI 来说带上任�
     const call = (key, token, payload) => req(port, '/api/socialV2/schedule', 'POST', { 'x-agent-token': token, 'x-agent-call': '1' }, { key, ...payload });
     const fromGroup = await call('qq:group:456', groupSt.agentToken, { action: 'create', task: { kind: 'text', text: 'x', schedule: { type: 'daily', times: ['07:00'] } } });
     assert.equal(fromGroup.status, 403); assert.match(fromGroup.json.error, /只能在管理员的私聊里登记/);
-    const sentBefore2 = h.calls.sent.length;
+    const sentBefore2 = h.calls.outbound.length;
     const ok = await call('qq:private:123', ownerSt.agentToken, { action: 'create', task: { name: '喝水', kind: 'text', text: '记得喝水', schedule: { type: 'daily', times: ['15:00'] } } });
     assert.equal(ok.status, 200, JSON.stringify(ok.json));
     assert.ok(ok.json.upcoming, '返回接下来几次的时间');
     await settle();
     await h.flushOutbox();
-    assert.ok(h.calls.sent.slice(sentBefore2).some((x) => /AI 帮你登记了定时任务/.test(String(x.text))), '桥接另发确认给管理员');
+    assert.ok(h.calls.outbound.slice(sentBefore2).some((x) => /AI 帮你登记了定时任务/.test(String(x.text))), '桥接另发确认给管理员');
     const toGroup = await call('qq:private:123', ownerSt.agentToken, { action: 'create', task: { kind: 'text', text: 'x', schedule: { type: 'daily', times: ['07:00'] }, targets: ['qq:group:456'] } });
     assert.equal(toGroup.status, 400); assert.match(toGroup.json.error, /只能登记发给管理员私聊[\s\S]*不要口头答应/);
 
@@ -283,6 +310,9 @@ test('⑤ 桥接：/remind 不进模型、到点发文字、AI 来说带上任�
     assert.equal(list.status, 200); assert.ok(list.json.tasks.length >= 3); assert.ok(list.json.targets.some((t) => t.kind === 'owner'));
     const asAgent = await req(port, '/api/scheduler/settings', 'POST', { 'x-agent-token': ownerSt.agentToken }, { enabled: false });
     assert.equal(asAgent.status, 403, '定时任务的控制台接口拒绝 agent token');
+    const cleared = await req(port, '/api/scheduler/history', 'DELETE', { 'content-length': '2' }, {});
+    assert.equal(cleared.status, 200, JSON.stringify(cleared.json));
+    assert.equal((await req(port, '/api/scheduler')).json.historyTotal, 0);
     const created = await req(port, '/api/scheduler/tasks', 'POST', {}, { name: '群公告', kind: 'text', text: '周末愉快', schedule: { type: 'weekly', weekdays: [5], times: ['18:00'] }, targets: ['qq:group:456'] });
     assert.equal(created.status, 200, JSON.stringify(created.json));
     const badTarget = await req(port, '/api/scheduler/tasks', 'POST', {}, { kind: 'text', text: 'x', schedule: { type: 'daily', times: ['09:00'] }, targets: ['qq:group:999999'] });
@@ -296,21 +326,24 @@ test('⑤ 桥接：/remind 不进模型、到点发文字、AI 来说带上任�
   }
 });
 
-test('⑥ 控制台：「聊天行为」组里黑话词库下面有定时任务，页面与接口接上', () => {
+test('⑥ 控制台：「聊天行为」组里人格与角色下面有定时任务，页面与接口接上', () => {
   const html = readConsoleSource();
-  const nav = html.slice(html.indexOf('<nav id="mainNav">'), html.indexOf('</nav>'));
-  // 导航按三组排列后，定时任务仍在「聊天行为」组、紧跟黑话词库。
-  const group = nav.slice(nav.indexOf('>聊天行为</div>'), nav.indexOf('>扩展</div>'));
+  // 侧栏只有一份数据源 nav.js 的 BUILTIN_NAV：定时任务仍在「聊天行为」组、紧跟人格与角色。
+  const navSource = fs.readFileSync(path.join(consoleSourcePaths().jsDir, 'nav.js'), 'utf8');
+  const navStart = navSource.indexOf('export const BUILTIN_NAV = [');
+  const navLiteral = navSource.slice(navStart, navSource.indexOf('\n];', navStart));
+  const personaAt = navLiteral.indexOf("view: 'persona'");
+  const schedulerAt = navLiteral.indexOf("view: 'scheduler'");
+  const chatGroup = navLiteral.slice(navLiteral.indexOf("group: 'chat'"), navLiteral.indexOf("group: 'ext'"));
   assert.ok(
-    group.indexOf('data-view="slang"') >= 0
-      && group.indexOf('data-view="slang"') < group.indexOf('data-view="scheduler"'),
-    '位置在黑话词库下面、同一个「聊天行为」分组内',
+    personaAt >= 0 && schedulerAt > personaAt && chatGroup.includes("view: 'scheduler'"),
+    '位置在人格与角色下面、同一个「聊天行为」分组内',
   );
   assert.match(html, /scheduler: \['定时任务'/);
   assert.match(html, /<section id="section-scheduler" data-page="scheduler"/);
   // 控件已搬进 fields.js：静态 HTML 里只留占位 div，id 由 renderFields 在运行时生成。
   // 所以这里认「模板里的 id」或「字段规格里的 name」两种写法（同 test-v2-initial-prompt 的 occurrences 思路）。
-  for (const id of ['schedEnabled', 'schedAllowAiPrivate', 'schedAllowAiGroup', 'schedLimits', 'schedList', 'schedEditor', 'schedType', 'schedTargets', 'schedPreview', 'schedHistory', 'schedPluginKindRow', 'schedPluginKind', 'schedPayloadJson']) {
+  for (const id of ['schedEnabled', 'schedAllowAiPrivate', 'schedAllowAiGroup', 'schedQuietStart', 'schedList', 'schedEditor', 'schedType', 'schedTargets', 'schedPreview', 'schedHistory', 'schedPluginKindRow', 'schedPluginKind', 'schedPayloadJson']) {
     assert.ok(html.includes(`id="${id}"`) || html.includes(`name: '${id}'`) || html.includes(`id: '${id}'`), `${id} 出现在模板或字段规格中`);
   }
   // 全局配置已经有 config.timezone，定时任务页不再暴露第二份默认时区。
@@ -388,4 +421,27 @@ test('⑦ 插件任务类型：payload 校验、写盘、重建后仍在，未�
     () => missing.createTask({ kind: 'pig-latin', payload: { text: 'x' }, schedule: { type: 'daily', times: ['06:00'] }, targets: ['qq:group:456'] }, { source: 'console' }),
     /未知任务类型/,
   );
+});
+
+test('清除全部执行记录保留任务和计数，重启后仍然有效，读坏的文件不可覆盖', () => {
+  const file = path.join(tmpDir(), 'scheduler.json');
+  const nowRef = { t: at('2026-10-21T21:00:00Z') };
+  const { sch } = engine({ file, nowRef });
+  sch.createTask({ kind: 'text', text: 'hello', schedule: { type: 'daily', times: ['06:00'] }, targets: ['qq:private:123'] }, { source: 'console' });
+  const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+  data.history = Array.from({ length: 137 }, (_, i) => ({ at: nowRef.t - i, taskId: 1 }));
+  data.counters = { '2026-10-22': { total: 12, groups: {}, tasks: {} } };
+  fs.writeFileSync(file, JSON.stringify(data));
+  sch.load();
+  assert.equal(sch.snapshot().history.length, 100);
+  assert.equal(sch.snapshot().historyTotal, 137);
+  assert.equal(sch.clearHistory({ source: 'console' }), 137);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { ...data, history: [] });
+  sch.load();
+  assert.equal(sch.snapshot().historyTotal, 0);
+  assert.equal(sch.snapshot().tasks.length, 1);
+  fs.writeFileSync(file, 'invalid');
+  sch.load();
+  assert.throws(() => sch.clearHistory({ source: 'console' }), /只读/);
+  assert.equal(fs.readFileSync(file, 'utf8'), 'invalid');
 });

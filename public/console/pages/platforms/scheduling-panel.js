@@ -38,11 +38,19 @@ function formatValue(value) {
 }
 
 /** 扁平值 → 控件初始值（只补控件要的 checked / value）。 */
+/** 区间的两格（`<key>.min` / `<key>.max`）从复合键里展开：值是 { min, max }。 */
+function nestedValue(name, values) {
+  const match = /^(.+)\.(min|max)$/.exec(String(name ?? ''));
+  return match ? values?.[match[1]]?.[match[2]] : undefined;
+}
+
 function controlValue(field, values) {
-  const raw = values?.[field.name];
+  const raw = values?.[field.name] ?? nestedValue(field.name, values);
   if (field.type === 'switch') return { checked: raw === true };
   if (field.type === 'number') {
     const n = Number(raw);
+    if (field.scale) return { value: Number.isFinite(n) ? n / field.scale : 0,
+      min: field.min / field.scale, max: field.max / field.scale, step: 'any' };
     return { value: Number.isFinite(n) ? n : 0 };
   }
   if (field.type === 'select') return { value: String(raw ?? field.options?.[0]?.value ?? '') };
@@ -55,7 +63,7 @@ function flatValue(field, value) {
   if (field.type === 'switch') return value === true;
   if (field.type === 'number') {
     const n = Number(value);
-    return Number.isFinite(n) ? Math.max(0, n) : 0;
+    return Number.isFinite(n) ? Math.max(0, field.scale ? Math.round(n * field.scale) : n) : 0;
   }
   if (field.type === 'textarea') return splitList(value);
   if (field.type === 'select') return String(value ?? '');
@@ -129,7 +137,7 @@ export function mountSchedulingPanel(host, { platformId: id } = {}) {
     const out = [];
     for (const field of specItemsOf(state.spec)) {
       if (field.type === 'section') {
-        out.push({ type: 'section', card: true, label: field.label, hint: field.hint });
+        out.push({ type: 'section', card: true, collapsed: field.collapsed, label: field.label, hint: field.hint });
         continue;
       }
       out.push({ ...field, ...controlValue(field, state.values) });
@@ -145,7 +153,7 @@ export function mountSchedulingPanel(host, { platformId: id } = {}) {
       if (!wrap || wrap.querySelector('.sched-diff')) continue;
       const note = document.createElement('p');
       note.className = 'meta sched-diff';
-      note.textContent = `预设：${formatValue(field.presetValue)}`;
+      note.textContent = `预设：${formatValue(field.scale ? field.presetValue / field.scale : field.presetValue)}`;
       wrap.append(note);
     }
   }
@@ -176,7 +184,7 @@ export function mountSchedulingPanel(host, { platformId: id } = {}) {
       </div>
       ${detailSectionHtml({
         title: '调度机制',
-        note: `决定它什么时候被叫醒、一回合多久、多久开一次口、账号级发言上限。写入 <code>profiles/platforms/${esc(platformId)}/platform.yml</code> 的 <code>scheduling</code> 段，下一次唤醒生效。`,
+        note: `调整唤醒、回合时长和账号发送节奏。短时间发送密集时自动拉开间隔。保存至 <code>profiles/platforms/${esc(platformId)}/platform.yml</code> 的 <code>scheduling</code> 段，下一次调度或发送时生效。`,
         body: `<div id="schedNotice"></div>
           <form id="schedForm" class="form" novalidate></form>`,
       })}`;
@@ -202,11 +210,21 @@ export function mountSchedulingPanel(host, { platformId: id } = {}) {
     };
   }
 
+  /** 控件取值 → 扁平值：区间字段的两格要还原成复合键 `<key>: { min, max }`。 */
   function valuesOf(controlValues) {
     const values = {};
     for (const field of fields()) {
       if (!field?.name) continue;
       values[field.name] = flatValue(field, controlValues?.[field.name]);
+    }
+    for (const key of Object.keys(values)) {
+      if (!key.endsWith('.min')) continue;
+      const base = key.slice(0, -'.min'.length);
+      const maxKey = base + '.max';
+      if (!(maxKey in values)) continue;
+      values[base] = { min: values[key], max: values[maxKey] };
+      delete values[key];
+      delete values[maxKey];
     }
     return values;
   }
@@ -225,7 +243,7 @@ export function mountSchedulingPanel(host, { platformId: id } = {}) {
       showConsoleToast('平台调度已保存');
     } catch (error) {
       setNotice(formCallout({ tone: 'warn', title: '保存失败', body: String(error?.message ?? error) }));
-      showConsoleToast(`保存失败：${error?.message ?? error}`, 'err');
+      showConsoleToast(`保存失败：${error?.message ?? error}`, 'danger');
     }
   }
 
@@ -243,7 +261,7 @@ export function mountSchedulingPanel(host, { platformId: id } = {}) {
       setNotice(formCallout({ tone: 'info', title: `已按 ${presetLabel(chosen)} 填表`, body: '还没写入档案：确认后点「保存调度」。' }));
     } catch (error) {
       setNotice(formCallout({ tone: 'warn', title: '切换预设失败', body: String(error?.message ?? error) }));
-      showConsoleToast(`切换失败：${error?.message ?? error}`, 'err');
+      showConsoleToast(`切换失败：${error?.message ?? error}`, 'danger');
     }
   }
 

@@ -119,7 +119,7 @@ test('createAgentPort：缺 id / 缺实现 / 缺核心方法都直接抛', () =>
 
 test('createAgentPort：声明面与 port 能力位同名，未知能力位直接拒', () => {
   assert.deepEqual([...AGENT_PORT_CAPABILITIES], Object.keys(AGENT_PORT_GROUPS));
-  assert.deepEqual([...AGENT_PORT_CAPABILITIES], ['session', 'rename', 'permission', 'models', 'settings', 'workspace', 'compact', 'maintenance']);
+  assert.deepEqual([...AGENT_PORT_CAPABILITIES], ['session', 'rename', 'permission', 'models', 'settings', 'workspace', 'compact', 'maintenance', 'task']);
   // 声明面里的每一组都必须是「声明了就有方法」的组，否则拼错一个字母会静默少一个能力。
   assert.throws(
     () => createAgentPort({ id: 'x', capabilities: ['sessions'], impl: coreOnly() }),
@@ -499,6 +499,25 @@ test('DSH：工作区按根复用，新建时顺手改名', async () => {
   assert.equal(again.created, false);
   assert.equal(of('workspace.create').length, 1);
   assert.equal(of('workspace.rename').length, 1);
+});
+
+test('受限执行显式声明，DSH 没有隔离证明时不建会话也不能透传任务', async () => {
+  const { client, calls } = fakeClient();
+  const port = createAgentPort({ id:'dsh', capabilities: DSH_AGENT_CAPABILITIES, impl:createDshPort({ client }) });
+  assert.equal(port.supports('task'), false);
+  assert.equal(port.taskPolicy().isolatedContext, false);
+  assert.equal(port.taskPolicy().noTools, false);
+  assert.match(port.taskPolicy().reason, /工具.*上下文/);
+  assert.throws(() => port.verifyTaskSession('s1'),{code:CAPABILITY_UNSUPPORTED});
+  await assert.rejects(port.prompt('s1',{task:true,content:[]}),{code:CAPABILITY_UNSUPPORTED});
+  assert.equal(calls.length,0);
+  const other = fakeClient();
+  await port.ensureWorkspace({root:'fixture'});
+  await createDshPort({client:other.client}).ensureWorkspace({root:'fixture'});
+  assert.equal(other.of('workspace.create').length,1,'工作区缓存不得跨应用实例');
+  assert.equal((await port.prompt('s1',{content:[]})).accepted,true);
+  const ambiguous = createDshPort({client:{sessions:{prompt:async()=>ok({})}}});
+  assert.equal((await ambiguous.prompt('s1',{content:[]})).accepted,false);
 });
 
 test('DSH：maintenance 能力缺失时调用即 fail-closed', () => {

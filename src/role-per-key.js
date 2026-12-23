@@ -10,8 +10,6 @@
 // 安全：
 // - 这个文件用户可以直接编辑，读的时候一律重新校验：人格名只留中文 / 字母 / 数字 / 下划线 / 横线，
 //   解析后的文件必须在 roles/ 目录里（防 {"role":"../.."} 这类路径穿越）；全局 role 和 byKey 的值走同一条校验；
-// - 外部 provider 的卡用同名写法 `provider:id`（与控制台会话下拉、config.json 的 role.default 一致）：
-//   这种值不过角色卡清洗（冒号会被吃掉），而是按引用格式单独校验，且不允许 `..`；
 // - 键只接受完整标识 `<platform>:<type>:<id>`；解析不出平台的写法一律忽略；
 // - 只有桥接代码（控制台、管理员的 /role 命令）写这个文件，AI 没有任何能改人格的工具。
 
@@ -37,30 +35,14 @@ export function canonicalConversationKey(raw) {
 
 /** 人格名清洗：只留中文 / 字母 / 数字 / 下划线 / 横线；清洗后为空返回 null。 */
 export function safeRoleName(name) {
-  if (typeof name !== 'string') return null;
+  if (typeof name !== 'string' || name.includes(':')) return null;
   const s = name.replace(/[^\w一-鿿-]/g, '');
   if (!s || s.includes('..')) return null;
   return s;
 }
 
-/** 外部人格引用 `provider:id`：与 PERSONA_REF_RE 同形（provider 只小写字母/数字/连字符）。 */
-const PERSONA_REF_RE = /^([a-z0-9][a-z0-9-]{0,31}):([\w\u4e00-\u9fff.@:-]{1,120})$/;
-
-/** `provider:id` → 规范化引用；不是引用或含路径穿越返回 null。 */
-export function safePersonaRef(value) {
-  if (typeof value !== 'string') return null;
-  const s = value.trim();
-  if (!s || s.includes('..')) return null;
-  const m = PERSONA_REF_RE.exec(s);
-  return m ? `${m[1]}:${m[2]}` : null;
-}
-
-/**
- * 人格值（本地卡名字或外部引用）→ 可写入文件的安全写法；都不合法返回 null。
- * 读盘与写入都过这里：`byKey` 的值过去只认本地名，写外部卡会被 `safeRoleName` 吃掉冒号并变成另一个名字。
- */
 export function safeRoleValue(value) {
-  return safePersonaRef(value) ?? safeRoleName(value);
+  return safeRoleName(value);
 }
 
 /** 人格名 → roles/ 目录里的文件路径；名字不合法或解析到目录外返回 null（不检查文件是否存在）。 */

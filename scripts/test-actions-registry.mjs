@@ -1,30 +1,43 @@
 // 动作注册表：组顺序、能力位状态、提示词三档投影与工具投影都从同一份声明派生。
 import assert from 'node:assert/strict';
 import '../src/user-side/adapters/qq/actions.mjs';
-import { registerGroup, resolve } from '../src/actions/registry.mjs';
+import { registerGroup, resolve, reportDeclaredIssues, withPresencePolicy } from '../src/actions/registry.mjs';
 import { promptProjection, toolSpecs } from '../src/actions/project.mjs';
+import { readPlatformActions } from '../src/platforms/index.mjs';
+import { PLATFORMS_ROOT } from '../src/profiles/paths.mjs';
 
 const QQ = () => resolve({ platform: 'qq', cfg: {} });
 
-const NAMES = 'inbox_snapshot / say / turn_finish / get_member / memory / slang / admin / poke / sticker';
+{
+  const fields = (flags, presence) => {
+    const declared = withPresencePolicy({ flags: new Set(flags), defaultOff: new Set(), supports: [], reactions: [] }, presence);
+    const specs = toolSpecs(resolve({ platform: 'qq', declared }));
+    return key => specs.find(s => s.name === key).ops[0].params;
+  };
+  const basic = fields(['say', 'inbox']);
+  assert.ok(!basic('say').finish && !basic('inbox_snapshot').waitMs);
+  const enabled = fields(['say', 'inbox', 'turnFinish'], { requestMs: 30000, shortWaitMs: 1500 });
+  assert.ok(enabled('say').finish && enabled('say').presence && enabled('inbox_snapshot').waitMs);
+  assert.ok(enabled('turn_finish').presence);
+  const disabled = fields(['say', 'inbox', 'turnFinish'], { requestMs: 30000, shortWaitMs: 0 });
+  assert.ok(disabled('say').presence && !disabled('inbox_snapshot').waitMs);
+}
+
+const NAMES = 'inbox_snapshot / media / say / turn_finish / admin / poke / sticker';
 const GROUPS = [
   'inbox_snapshot：读 since 之后的入站事件与已读水位',
+  'media：取回、处理或生成媒体。遇到分享页，自行获取目标文件后用 process 处理工作区 path 或文件直链 url',
   'say：发文本/媒体/引用/@，返回发送句柄',
   'turn_finish：交代去向（说了/不说/稍后说）',
-  'get_member：最近活跃成员',
-  'memory：按一句话检索长期记忆',
-  'slang：查已确认的黑话',
   'admin：读当前规则正文',
   'poke：戳一下、提醒、回应别人的拍一拍。',
   'sticker：表情包：看收藏、看图像、收藏、加备注、发出去。',
 ];
 const FULL = [
-  'inbox_snapshot：读 since 之后的入站事件与已读水位 · snapshot / wait',
-  'say：发文本/媒体/引用/@，返回发送句柄',
+  'inbox_snapshot：读 since 之后的入站事件与已读水位',
+  'media：取回、处理或生成媒体。遇到分享页，自行获取目标文件后用 process 处理工作区 path 或文件直链 url · catalog / generate / process / inspect / open / read / save',
+  'say：发文本/媒体/引用/@，返回发送句柄 · send / status / retry',
   'turn_finish：交代去向（说了/不说/稍后说）',
-  'get_member：最近活跃成员 · get_active_members / get_person / note_person',
-  'memory：按一句话检索长期记忆 · memory_recall / memory_note / memory_append / memory_query / memory_remove / memory_clear',
-  'slang：查已确认的黑话 · slang_query / slang_submit',
   'admin：读当前规则正文 · get_prompt / report_feedback / get_self_image / cross_group_query / schedule_create / schedule_list / schedule_update / schedule_delete',
   'poke：戳一下、提醒、回应别人的拍一拍。',
   'sticker：表情包：看收藏、看图像、收藏、加备注、发出去。 · list_stickers / get_sticker_image / collect_sticker / sticker_note / send_sticker',
@@ -59,23 +72,22 @@ function test(name, run) {
   }
 }
 
-test('qq 解析出 9 组，核心 7 组共 31 个 op，反应面为 poke/sticker', () => {
+test('qq 解析出 8 组，核心 6 组共 28 个 op，反应面为 poke/sticker', () => {
   const resolved = QQ();
-  assert.equal(resolved.groups.length, 9, `组数应为 9，实际 ${resolved.groups.length}`);
+  assert.equal(resolved.groups.length, 8, `组数应为 8，实际 ${resolved.groups.length}`);
   const core = resolved.groups.filter((group) => group.source === 'core');
   const platform = resolved.groups.filter((group) => group.source === 'platform');
-  assert.equal(core.length, 7, '核心组应为 7 个');
+  assert.equal(core.length, 6, '核心组应为 6 个');
   assert.equal(platform.length, 2, '平台组应为 2 个');
   assert.deepEqual(
     core.map((group) => [group.key, group.ops.length]),
     [
-      ['inbox_snapshot', 2], ['say', 6], ['turn_finish', 1], ['get_member', 3],
-      ['memory', 6], ['slang', 2], ['admin', 11],
+      ['inbox_snapshot', 1], ['media', 8], ['say', 6], ['turn_finish', 1], ['presence', 2], ['admin', 10],
     ],
     '核心组 op 数不符合声明',
   );
   const total = core.reduce((sum, group) => sum + group.ops.length, 0);
-  assert.equal(total, 31, `核心 op 总数应为 31，实际 ${total}`);
+  assert.equal(total, 28, `核心 op 总数应为 28，实际 ${total}`);
   assert.deepEqual(resolved.reactions, ['poke', 'sticker'], '反应面应为 poke/sticker');
 });
 
@@ -83,13 +95,13 @@ test('组顺序按 order 升序排列', () => {
   const resolved = QQ();
   assert.deepEqual(
     resolved.groups.map((group) => group.order),
-    [110, 120, 130, 140, 150, 160, 170, 200, 210],
+    [110, 115, 120, 130, 150, 170, 200, 210],
     '组 order 序列不符合声明',
   );
   const keys = resolved.groups.map((group) => group.key);
   assert.deepEqual(keys, [
-    'inbox_snapshot', 'say', 'turn_finish', 'get_member',
-    'memory', 'slang', 'admin', 'poke', 'sticker',
+    'inbox_snapshot', 'media', 'say', 'turn_finish',
+    'presence', 'admin', 'poke', 'sticker',
   ], '组顺序必须与 order 一致');
 });
 
@@ -100,26 +112,22 @@ test('未声明能力位为 unsupported，defaultOff 为 off', () => {
   assert.match(probe.ops[0].why, /平台未声明/, 'unsupported 原因必须说明平台未声明');
   assert.match(probe.ops[0].why, /ghostFlag/, 'unsupported 原因必须带上能力位名字');
 
-  const voice = QQ().groups.find((group) => group.key === 'say')
-    .ops.find((op) => op.op === 'send_voice');
-  assert.ok(voice, 'say 组缺少 send_voice');
-  assert.equal(voice.state, 'off', 'defaultOff 的动作必须是 off');
-  assert.match(voice.why, /默认关闭/, 'off 原因必须说明默认关闭');
-  assert.match(voice.why, /sendVoice/, 'off 原因必须带上能力位名字');
+  assert.ok(!QQ().groups.find(group => group.key === 'say').ops.some(op => op.op.includes('voice')));
 });
 
 test('promptProjection 三档输出与黄金字符串逐字相等', () => {
   const resolved = QQ();
   const names = promptProjection(resolved, 'names');
   assert.equal(names.list, NAMES, 'names 投影不一致');
-  assert.equal(names.list.split(' / ').length, 9, 'names 必须是组名以 / 连接');
+  assert.equal(names.list.split(' / ').length, 7, 'names 必须是组名以 / 连接');
 
   const groups = promptProjection(resolved, 'groups');
   assert.equal(groups.list, GROUPS.join('\n'), 'groups 投影不一致');
   const groupLines = groups.list.split('\n');
-  assert.equal(groupLines.length, 9, 'groups 每行一个组');
+  assert.equal(groupLines.length, 7, 'groups 每行一个组');
+  const visibleGroups = resolved.groups.filter((group) => group.ops.some((op) => op.state !== 'unsupported' && op.state !== 'off'));
   groupLines.forEach((line, index) => {
-    assert.ok(line.startsWith(`${resolved.groups[index].key}：`), `groups 第 ${index + 1} 行必须以组名和全角冒号开头`);
+    assert.ok(line.startsWith(`${visibleGroups[index].key}：`), `groups 第 ${index + 1} 行必须以组名和全角冒号开头`);
     assert.ok(!line.includes(' · '), `groups 第 ${index + 1} 行不得列出 op`);
   });
 
@@ -146,17 +154,23 @@ test('toolSpecs 只保留有可见 op 的组，并裁掉不可用 op', () => {
   const specs = toolSpecs(resolved);
   assert.deepEqual(
     specs.map((spec) => spec.name),
-    ['inbox_snapshot', 'say', 'turn_finish', 'get_member', 'memory', 'slang', 'admin', 'poke', 'sticker'],
+    ['inbox_snapshot', 'media', 'say', 'turn_finish', 'admin', 'poke', 'sticker'],
     'toolSpecs 组集合不一致',
   );
+  const media = specs.find(spec => spec.name === 'media');
+  for (const op of media.ops.filter(item => ['process', 'inspect'].includes(item.op))) {
+    assert.ok(op.params.path && op.params.url && op.params.kind);
+    assert.ok(!op.required.includes('id'));
+  }
+  assert.ok(media.ops.find(item => item.op === 'open').required.includes('id'));
   for (const spec of specs) {
     assert.ok(spec.ops.length > 0, `${spec.name} 不应出现空工具`);
     for (const op of spec.ops) assert.equal(op.state, 'on', `${spec.name}.${op.op} 不可用却进了工具面`);
   }
   assert.deepEqual(
     specs.find((spec) => spec.name === 'say').ops.map((op) => op.op),
-    ['send'],
-    'say 工具只能包含 send',
+    ['send', 'status', 'retry'],
+    'say 应同时提供发送、回执查询和续发',
   );
   assert.deepEqual(
     specs.find((spec) => spec.name === 'admin').ops.map((op) => op.op),
@@ -240,6 +254,16 @@ test('平台组重名会被拒绝', () => {
     /平台 qq 的动作组 poke 声明了两次/,
     '同平台重复 key 必须抛错',
   );
+});
+
+test('自检使用派生声明，presence 不再误报', () => {
+  const declared = readPlatformActions({ root: PLATFORMS_ROOT, id: 'qq' });
+  const derived = {
+    ...declared,
+    supports: [...declared.supports, { id: 'presence', label: '在场' }],
+    flags: new Set([...declared.flags, 'presence']),
+  };
+  assert.deepEqual(reportDeclaredIssues({ platform: 'qq', cfg: {}, declared: derived }), []);
 });
 
 console.log(`actions registry: ${tests - failures}/${tests} passed`);

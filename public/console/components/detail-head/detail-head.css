@@ -1,7 +1,6 @@
 /* 二级页页头：组件入口 public/console/components/detail-head/detail-head.js。
-   页头是 main 网格的整行块——二级页外壳通常是 display:contents。 */
+   页头是详情页根里的一段，宽度由页面根的纵向流决定。 */
 .detail-head {
-  grid-column: 1 / -1;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
@@ -16,6 +15,14 @@
   margin: 0 0 6px;
   font-size: 16px;
 }
+/* 图标与标题同一行：icon 槽由调用方给片段（通常是 icon 组件），这里只负责对齐与间距。 */
+.detail-head-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.detail-head-title h3 { margin: 0; }
 .detail-head-main h3 code {
   font-size: 12px;
   color: var(--muted);

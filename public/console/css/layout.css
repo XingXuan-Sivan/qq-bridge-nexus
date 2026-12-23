@@ -11,137 +11,19 @@
   z-index:20;
   overflow:hidden
 }
-.brand {
-  display:flex;
-  align-items:center;
-  gap:11px;
-  padding:0 18px 24px;
-  color:var(--text-strong);
-  font-size:21px;
-  letter-spacing:-.6px;
-  font-weight:700;
-  line-height:1.3
-}
-.brand small {
-  display:block;
-  color:var(--muted);
-  font-size:10px;
-  font-weight:400;
-  letter-spacing:.2px;
-  margin-top:5px
-}
-.brand-mark {
-  position:relative;
-  font-size:35px;
-  color:var(--accent);
-  font-weight:650;
-  line-height:1;
-  letter-spacing:-6px;
-  width:32px
-}
-.brand-mark span {
-  font-size:20px;
-  position:absolute;
-  right:0;
-  top:0
-}
-.nav-label {
-  font-size:10px;
-  letter-spacing:1.2px;
-  color:var(--muted-soft);
-  margin:22px 14px 8px
-}
-#mainNav>.nav-label:first-child {
-  margin-top:6px
-}
-.nav-item {
-  border:0;
-  background:transparent;
-  display:flex;
-  align-items:center;
-  gap:12px;
-  width:100%;
-  padding:11px 14px;
-  margin:3px 0;
-  text-align:left;
-  font-size:13px;
-  border-radius:9px;
-  color:var(--text-secondary);
-  white-space:nowrap
-}
-.nav-item:hover {
-  background:var(--surface-hover)
-}
-.nav-item.active {
-  background:var(--accent-soft-bg);
-  color:var(--accent-soft-fg);
-  font-weight:600
-}
-.nav-icon {
-  width:18px;
-  text-align:center;
-  font-size:19px;
-  line-height:1;
-  font-weight:400
-}
-/* ♥ 是实心字形，略放大一点，保持与其它图标同一视觉重量。 */
-.nav-icon-persona {
-  width:18px;
-  font-size:21px
-}
-.nav-count,.nav-note {
-  margin-left:auto;
-  font-size:10px;
-  color:var(--muted-soft)
-}
-.nav-count {
-  background:var(--surface-chip-strong);
-  padding:0 6px;
-  border-radius:5px;
-  min-width:20px;
-  text-align:center
-}
-.sidebar-bottom {
-  border-top:1px solid var(--card-border);
-  margin:30px 18px 0;
-  padding-top:20px;
-  font-size:12px;
-  color:var(--text-secondary);
-  margin-top:auto;
-  flex:0 0 auto
-}
-/* 侧栏内部再分三段：品牌固定、导航列表自己滚、底部固定 */
-#mainNav {
-  flex:1 1 auto;
-  min-height:0;
-  padding:0 18px;
-  overflow-y:auto;
-  overscroll-behavior:contain
-}
-.sidebar-bottom small {
-  display:block;
-  font-size:10px;
-  color:var(--muted-soft);
-  margin:4px 0 0 14px
-}
-.local-dot {
-  display:inline-block;
-  width:6px;
-  height:6px;
-  background:var(--dot-idle);
-  border-radius:50%;
-  margin-right:8px
-}
+/* 侧栏内部（品牌 / 导航 / 底部状态）与折叠状态、折叠动画都在 components/sidebar/sidebar.css。 */
 .workspace {
   grid-column:2;
-  grid-row:1 / span 2;
+  grid-row:2;
   display:grid;
-  grid-template-rows:var(--topbar-h) minmax(0,1fr);
+  grid-template-rows:minmax(0,1fr);
   min-width:0;
   min-height:0;
   overflow:hidden
 }
 .topbar {
+  grid-column:2;
+  grid-row:1;
   z-index:15;
   border-bottom:1px solid var(--card-border);
   background:var(--topbar-bg);
@@ -149,7 +31,7 @@
   display:flex;
   align-items:center;
   justify-content:space-between;
-  padding:0 40px;
+  padding:0 24px;
   gap:16px
 }
 .topbar .title-line {
@@ -184,10 +66,20 @@
   align-items:center;
   gap:14px
 }
+/* 顶栏左侧：折叠按钮 + 面包屑。按钮自己是侧栏组件的一部分（.nav-toggle 在 sidebar.css）。 */
+.topbar-left {
+  display:flex;
+  align-items:center;
+  gap:8px;
+  min-width:0
+}
 /* .status-badge 的完整定义在 components/form/form.css（顶栏与页面共用同一份）。 */
+/* 顶栏图标按钮：与折叠按钮同一档无边框样式（.btn-plain），靠悬停底色区分。
+   flex:none 是必须的：搜索框可伸缩，按钮跟着压会被挤成一条。 */
 .icon-button {
-  font-size:23px;
-  border:1px solid var(--card-border);
+  flex:none;
+  font-size:19px;
+  border:0;
   width:34px;
   height:34px;
   padding:0;
@@ -229,14 +121,15 @@ h1 {
   font-size:13px;
   color:var(--muted)
 }
+/* 全局搜索只有这一份，在顶栏右侧（原来在页面标题旁，各页各写了一份）。
+   外观由搜索框组件负责（components/search-box/search-box.css 的 input.search-box），这里只放容器定位。 */
 .search-wrap {
   position:relative;
-  flex:0 0 238px
+  flex:0 1 280px;
+  min-width:0
 }
-/* 输入框外观由搜索框组件负责（components/search-box/search-box.css 的 input.search-box），这里只放容器定位。 */
 .search-results {
-  /* 候选框会由 JS 挂到 body 上并改 fixed：`.page-heading` 有 transform，
-     留在原地会被困在它的层叠上下文里，永远盖不过后面的卡片。 */
+  /* 候选框会由 JS 挂到 body 上并改 fixed：留在原地会被父元素的层叠上下文困住，永远盖不过后面的卡片。 */
   position:fixed;
   left:0;
   top:0;
@@ -335,26 +228,22 @@ button.metric {
   font-size:19px
 }
 
-/* 页面骨架：网格与页面级容器。卡片、折叠组、标签、提示条、表格与弹窗各自在 components/ 下。 */
-.grid {
-  display:grid;
-  grid-template-columns:repeat(2,minmax(0,1fr));
+/* 页面骨架：section 是内容宿主，纵向排列自己的直接子元素（插件页可能直接往里挂卡片）；
+   页面内容统一放在 .page 根里，多列只来自显式容器（.cols / .split-view），外壳不提供自动分列。 */
+main > section[data-page] {
+  display:flex;
+  flex-direction:column;
   gap:22px;
-  align-items:start
+  min-width:0
 }
 
-.span-all {
-  grid-column:1/-1
-}
-
-/* 多卡片页面：宿主用 display:contents，让注入的 section 直接成为 main 的网格项——
-   注入前后布局完全一致，不需要给宿主再套一层卡片。 */
-.page-stack {
-  display:contents
-}
-
-.page-stack[hidden] {
-  display:none
+/* 页面根：纵向堆叠，间距与旧 grid 的 gap 一致。页面自己的卡片、分栏、折叠组都放在这里。 */
+.page,
+.stack-page {
+  display:flex;
+  flex-direction:column;
+  gap:22px;
+  min-width:0
 }
 
 .page-footer {
@@ -414,9 +303,7 @@ button.metric {
 
 @media(max-width:1180px) {
   .search-wrap {
-    flex:none;
-    width:100%;
-    max-width:420px
+    flex:0 1 200px
   }
 }
 
@@ -454,7 +341,8 @@ button.metric {
 @media(max-width:760px) {
   body {
     grid-template-columns:minmax(0,1fr);
-    grid-template-rows:auto minmax(0,1fr)
+    /* 窄屏三行：顶栏（搜索 / 主题）在上，导航横条居中，内容在下。 */
+    grid-template-rows:var(--topbar-h) auto minmax(0,1fr)
   }
 }
 
@@ -462,9 +350,9 @@ button.metric {
   .sidebar {
     position:static;
     grid-column:1;
-    grid-row:1;
+    grid-row:2;
     height:auto;
-    padding:18px 16px 8px;
+    padding:8px 16px;
     border-right:0;
     border-bottom:1px solid var(--card-border);
     overflow:visible;
@@ -473,56 +361,17 @@ button.metric {
 }
 
 @media(max-width:760px) {
-  .brand {
-    padding:0 4px 14px;
-    font-size:20px
-  }
-}
-
-@media(max-width:760px) {
-  .brand small {
-    font-size:10px
-  }
-}
-
-@media(max-width:760px) {
-  .brand-mark {
-    font-size:30px
-  }
-}
-
-@media(max-width:760px) {
-  .nav-label,.sidebar-bottom,.nav-icon,.nav-note,.nav-count {
-    display:none
-  }
-}
-
-@media(max-width:760px) {
-  .nav-item {
-    width:auto;
-    flex:none;
-    padding:9px 12px;
-    font-size:12px;
-    margin:0
-  }
-}
-
-@media(max-width:760px) {
   .workspace {
     grid-column:1;
-    grid-row:2
+    grid-row:3
   }
 }
 
 @media(max-width:760px) {
   .topbar {
-    padding:0 20px
-  }
-}
-
-@media(max-width:760px) {
-  .breadcrumb {
-    font-size:11px
+    grid-column:1;
+    grid-row:1;
+    padding:0 14px
   }
 }
 
@@ -536,7 +385,7 @@ button.metric {
   .icon-button {
     width:28px;
     height:28px;
-    font-size:20px
+    font-size:18px
   }
 }
 
@@ -570,8 +419,24 @@ button.metric {
   }
 }
 
+/* 窄屏：顶栏只剩搜索与两个图标按钮（面包屑与折叠按钮在窄屏不出现）。
+   .topbar-left 整块隐掉，否则 justify-content:space-between 会把左边留成一大段空白。 */
 @media(max-width:760px) {
+  .breadcrumb {
+    display:none
+  }
+
+  .topbar-left {
+    display:none
+  }
+
+  .topbar-actions {
+    flex:1;
+    min-width:0
+  }
+
   .search-wrap {
+    flex:1 1 auto;
     max-width:none
   }
 }
@@ -632,13 +497,6 @@ button.metric {
 @media(max-width:760px) {
   .metric small {
     font-size:10px
-  }
-}
-
-@media(max-width:760px) {
-  .grid {
-    grid-template-columns:1fr;
-    gap:18px
   }
 }
 
@@ -739,16 +597,11 @@ button.metric {
   letter-spacing:-.6px
 }
 
-.nav-item.active {
-  box-shadow:inset 3px 0 0 var(--accent)
-}
-
-/* 切入动画只有一个来源：被路由替换的表面（页头 + 内容栅格）。
-   页面宿主不能挂动画——过半页面是 .page-stack（display:contents，不生成盒子），
-   挂在宿主的动画会空转；页面自己也不要写 animation，静态测试会拦。
+/* 切入动画只有一个来源：页头与当前页宿主（section 本身是块级盒子，动画不会被空转）。
+   页面自己不要写 animation，静态测试会拦。
    页面切换时由 js/router.js 重放：移除 is-entering → 回流 → 再加回来。 */
 #mainContent.is-entering > .page-heading,
-#mainContent.is-entering > .grid {
+#mainContent.is-entering > section[data-page]:not([hidden]) {
   animation:pageIn .26s ease both
 }
 
@@ -761,36 +614,36 @@ button.metric {
   .bg-decor::before,
   .bg-decor::after,
   #mainContent.is-entering > .page-heading,
-  #mainContent.is-entering > .grid,
+  #mainContent.is-entering > section[data-page]:not([hidden]),
   .modal,
   .search-results:not([hidden]) {
     animation:none
   }
 }
 
-/* ================= 侧栏与导航的响应式 ================= */
-@media(max-width:1180px) {
-  .sidebar-bottom {
-    padding-top:15px
-  }
+/* ================= 插件自带页面 ================= */
+/* 每个插件页都是独立页面（自己的 section、自己的 hash），内容整块交给 iframe：
+   整页、无边框、随内容长高。高度由 js/plugin-frame.js 按 iframe 文档高度写入。 */
+.ext-frame {
+  display:block;
+  width:100%;
+  min-height:320px;
+  border:0;
+  background:transparent
 }
 
-@media(max-width:760px) {
-  #mainNav {
-    padding:0 4px 6px
-  }
-}
-
-@media(max-width:760px) {
-  #mainNav {
-    display:flex;
-    gap:5px;
-    overflow-x:auto;
-    overflow-y:visible;
-    padding-bottom:6px;
-    /* 横向滚动的导航不能把 14 项的 min-content 作为整页宽度往上顶 */
-    min-width:0
-  }
+/* 通用容器只做外壳复位，不提供任何布局：清掉 base.css 给 body 的
+   「侧栏 + 顶栏」两行栅格与 100vh 约束，回到块流、零内外边距、不设 gap。
+   插件页是否使用系统页面模型（.page / .stack-page）由插件自己决定：
+   用就自己 link 控制台 CSS 并加类名，不用就完全自己写；系统不检查插件页 DOM。 */
+body.console-embed {
+  display:block;
+  height:auto;
+  min-height:0;
+  margin:0;
+  padding:0;
+  overflow:visible;
+  background:transparent
 }
 
 /* ================= 背景装饰的漂移 ================= */

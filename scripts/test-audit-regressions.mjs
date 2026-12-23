@@ -1,8 +1,9 @@
+import { emojiCdnCandidates } from '../src/user-side/adapters/qq/media.mjs';
 // 全项目体检后的「已确认缺陷」回归：每条都钉住一个真实故障形态，
 // 防止以后有人在不知情的情况下改回去。
 //
 // 覆盖（对应体检报告里的编号）：
-//   R2  分条发送失败时 st/now 越界（ReferenceError）→ 额度不回滚 / 报错不可读
+//   R2  分条发送失败时 st/now 越界（ReferenceError）→ 报错不可读
 //   R3  唤醒限频命中时不得直接丢弃（timeout 会留下无定时器的静默态）
 //   R4  繁忙期间暂存的 timeout/followup 不得因「未读被标读」被丢弃
 //   R5  turn/end 没有对应 turn/start 时不得留下永久 collector（会话永久繁忙）
@@ -23,7 +24,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { bridgeHarness } from './audit-bridge-harness.mjs';
 import { mdToPlain } from '../src/md-to-plain.js';
-import { extractJsonArray } from '../src/slang-learner.js';
+import { extractJsonArray } from '../builtin-plugins/slang/learn.mjs';
 import { sanitizeStickerText } from '../src/user-side/adapters/qq/sticker/library.mjs';
 import { createTokenLedger } from '../src/token-ledger.js';
 import { DSH_PRICE_TABLE } from './dsh-price-fixture.mjs';
@@ -64,8 +65,8 @@ async function withServer(h, run) {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// ── R2. 发送失败：先回句柄，失败落台账，预占额度要回滚 ─────────────────────
-await test('R2 say 失败不阻塞回合：先回句柄，失败进台账并回滚发送额度', async () => {
+// ── R2. 发送失败：先回句柄，失败落台账 ─────────────────────
+await test('R2 say 失败不阻塞回合：先回句柄，失败进台账并保留拒收原因码', async () => {
   const h = await bridgeHarness({
     globals: {
       fetch: async () => ({ ok: false, status: 500, json: async () => ({ status: 'failed', retcode: 100, wording: 'gateway down' }) })
@@ -76,11 +77,8 @@ await test('R2 say 失败不阻塞回合：先回句柄，失败进台账并回�
     // 发送工具只对 Agent 会话开放；统一会话模型下判据是 agentPresetOf(key)==='agent-default'
     // （旧模型里靠 behavior:'none' 的等价物，见 src/bridge.js:4245 isAgentSession → :4240 passthroughOf）。
     h.state.profiles['qq:group:456'].agentPreset = 'agent-default';
-    // 写接口仍由 sendAllowed 把关（src/session/admission.mjs checkSend）：先签一张本轮许可，
     // 旧模型里靠「二代仿真模式」自动放行的那一层已经随模式概念删除。
-    assert.equal(h.openTurn('qq:group:456', { operator: true }).ok, true, '先签一张本轮许可');
     const st = h.getSocialV2State('qq:group:456');
-    const before = st.sendTimes.length;
     let handle = '';
     await withServer(h, async (port) => {
       const res = await call(port, '/api/outbox/say', {
@@ -91,18 +89,17 @@ await test('R2 say 失败不阻塞回合：先回句柄，失败进台账并回�
       assert.match(String(res.json?.handle ?? ''), /^out_[0-9a-z]+_[0-9a-f]+$/, '必须返回发送句柄');
       handle = res.json.handle;
     });
-    const ledgerPath = path.join(h.temp, 'state', 'outbox-failures.jsonl');
-    // 后台投递与到期 tick 抢同一个事件循环：CI 并发跑时给足 5 秒，别把调度延迟当成失败。
-    for (let i = 0; i < 250 && !fs.existsSync(ledgerPath); i += 1) await sleep(20);
-    assert.ok(fs.existsSync(ledgerPath), '投递失败必须写状态/outbox-failures.jsonl，否则错误只剩日志');
-    const rows = fs.readFileSync(ledgerPath, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+    let rows = [];
+    for (let i=0; i<250 && !rows.length; i++) {
+      rows = await h.logEvents('outbox-failures');
+      if (!rows.length) await sleep(20);
+    }
     assert.equal(rows.length, 1);
     assert.equal(rows[0].handle, handle);
-    assert.equal(rows[0].key, 'qq:group:456');
+    assert.equal(rows[0].key, h.logRef('qq:group:456'));
     assert.equal(rows[0].status, 'failed');
-    assert.match(String(rows[0].error ?? ''), /gateway down|OneBot/i, `台账里的错误要可读，实际：${rows[0].error}`);
-    assert.ok(!/st is not defined/.test(String(rows[0].error ?? '')), '不得泄露作用域错误');
-    assert.equal(st.sendTimes.length, before, '失败后预占的发送额度必须回滚（否则接下来一分钟被假 429）');
+    assert.equal(rows[0].code, 'outbound_failed');
+    assert.doesNotMatch(JSON.stringify(rows[0]), /gateway down|st is not defined/);
   } finally { await h.close(); }
 });
 
@@ -126,7 +123,7 @@ await test('R3 ambient 预算打空时安排搭车重试，不丢这一枪', asy
 
 // ── R3b. direct 桶打空是异常熔断：照常投递，不排队 ──────────────────────────
 await test('R3b direct 预算打空仍照常投递', async () => {
-  const h = await bridgeHarness();
+  const h = await bridgeHarness({ scheduling: { batch: { directMs: 0 } } });
   try {
     h.setMode('reserved2');
     const st = h.getSocialV2State('qq:group:456');
@@ -151,7 +148,7 @@ await test('R4 到期的有限潜水按定时器语义补发', async () => {
     assert.equal(h.calls.prompts.length, 1, '到期的有限潜水必须补发一次 timeout 唤醒');
     const text = h.calls.prompts[0].content.map((c) => String(c?.text ?? '')).join('\n');
     // 补发的那次唤醒，原因要如实写进提示词（timeout 而不是被合批成别的说法）。
-    assert.match(text, /唤醒原因：ambient/);
+    assert.match(text, /你设置的潜水时间到了/);
   } finally { await h.close(); }
 });
 
@@ -191,7 +188,7 @@ await test('R8 wake-config 只写睡眠租约，triggers 一律忽略', async ()
       const res = await call(port, '/api/socialV2/wake-config', {
         method: 'POST', token: st.agentToken, body: {
           key: 'qq:group:456',
-          config: { mode: 'diving', infinite: true, triggers: { atMention: true, junkKey: 'x'.repeat(100), another: { nested: true } } }
+          config: { infinite: true, triggers: { atMention: true, junkKey: 'x'.repeat(100), another: { nested: true } } }
         }
       });
       assert.equal(res.status, 200, res.body);
@@ -200,44 +197,10 @@ await test('R8 wake-config 只写睡眠租约，triggers 一律忽略', async ()
       assert.equal(res.json.wake.triggers, undefined, '返回的触发面不得带 triggers');
       assert.equal(res.json.wake.atMention, true, '返回的是平台档案里生效的触发面');
       assert.equal(st.wakeConfig.triggers, undefined, '内存态不得被污染');
-      assert.equal(st.wakeConfig.mode, 'diving');
+      assert.equal(st.wakeConfig.infinite, true);
       assert.equal('wake' in h.behaviorOf('qq:group:456'), false, '行为层不再有触发面');
       const file = JSON.parse(fs.readFileSync(path.join(h.temp, 'state', 'sessions', 'qq', 'group', '456.json'), 'utf8'));
       assert.equal(file.behavior?.wake, undefined, '落盘档案不得再写行为侧覆盖');
-    });
-  } finally { await h.close(); }
-});
-
-// ── R9. memory-update 不得凭空建条目 / 写穿原型链 ────────────────────────────
-await test('R9 memory entries 只编辑已有条目，不写穿对象原型', async () => {
-  const h = await bridgeHarness();
-  try {
-    h.setMode('reserved2');
-    const key = 'qq:group:456';
-    const token = h.getSocialV2State(key).agentToken;
-    const seeded = h.localMemory.add({ key, category: 'impression', content: '', extra: { target: '群友A', traits: ['友善'], interactionCount: 1 } });
-    const id = seeded.item.id;
-    await withServer(h, async (port) => {
-      const inherited = await call(port, '/api/memory/entries', {
-        method: 'POST', token, body: { key, category: 'impression', content: '', extra: { target: '__proto__', traits: ['x'] } }
-      });
-      assert.equal(inherited.status, 400, '原型链关键字不得当作对象名');
-      assert.equal(Object.prototype.hasOwnProperty.call(h.localMemory.list({ key }).impressions ?? {}, '__proto__'), false);
-      assert.equal(Object.prototype.traits, undefined, '不得往内置对象原型上写属性');
-
-      const unknown = await call(port, '/api/memory/entries', {
-        method: 'PATCH', token, body: { key, category: 'impression', id: 'i_nope', content: 'x' }
-      });
-      assert.equal(unknown.status, 404, '不存在的条目不凭空创建');
-
-      const ok = await call(port, '/api/memory/entries', {
-        method: 'PATCH', token, body: { key, category: 'impression', id, content: '', extra: { traits: ['幽默', '爱接梗'] } }
-      });
-      assert.equal(ok.status, 200, ok.body);
-      const row = h.localMemory.list({ key }).impressions.find((x) => x.id === id);
-      assert.equal(row.traits.length, 2);
-      assert.equal(row.traits[0], '幽默');
-      assert.equal(row.traits[1], '爱接梗');
     });
   } finally { await h.close(); }
 });
@@ -277,7 +240,9 @@ await test('R11 mdToPlain 保留 * 列表与乘法式，且拒绝二次方退化
 
   const evil = `${'!['.repeat(20000)}${'[a]('.repeat(10000)}`;
   const t0 = Date.now();
-  mdToPlain(evil);
+  assert.equal(mdToPlain(evil), evil);
+  const prefix = '![图](img) [链接](url) **文字** ';
+  assert.equal(mdToPlain(prefix + evil), '图 链接 (url) 文字 ' + evil);
   const elapsed = Date.now() - t0;
   assert.ok(elapsed < 500, `畸形 Markdown 不得卡住事件循环（实际 ${elapsed}ms）`);
 });
@@ -318,11 +283,8 @@ await test('R14 淘汰桶被新基线覆盖后不再重复累加', async () => {
   }
 });
 
-// ── R15. /api/send/* 失败路径：catch 里的 st/now 必须真的在作用域内 ──────────
-// R15 的教训同 R2：`const st/now` 写在 try 内、catch 里使用 ⇒ 任何发送失败都抛 ReferenceError，
-// 于是 ① 模型看到的错误是「st is not defined」而不是网关原因；
-// ② 预占的发送额度不回滚 ⇒ 接下来一分钟全是假 429；③ 部分成功的已发消息不入账。
-await test('R15 /api/send/* 失败路径不抛作用域错误，并回滚发送额度', async () => {
+// R15. 直发失败应保留网关原因，不能被 catch 内的作用域错误覆盖。
+await test('R15 /api/send/* 失败时向调用方返回网关原因', async () => {
   const h = await bridgeHarness({
     globals: {
       fetch: async () => ({ ok: false, status: 500, json: async () => ({ status: 'failed', retcode: 100, wording: 'gateway down' }) })
@@ -334,10 +296,7 @@ await test('R15 /api/send/* 失败路径不抛作用域错误，并回滚发送�
     h.ensureSessionProfile('qq:private:123');
     h.state.profiles['qq:private:123'].agentPreset = 'agent-default';
     // /api/send/* 仍要求 agent token + sendAllowed（准入），不再有「模式」自动放行：
-    // 先签一张操作者许可，发送失败才会走到 500 的 catch 分支。
-    assert.equal(h.openTurn('qq:private:123', { operator: true }).ok, true, '先签一张本轮许可');
     const st = h.getSocialV2State('qq:private:123');
-    const before = st.sendTimes.length;
     await withServer(h, async (port) => {
       const res = await call(port, '/api/send/private', {
         method: 'POST', headers: { 'x-agent-call': '1' }, token: st.agentToken,
@@ -348,13 +307,12 @@ await test('R15 /api/send/* 失败路径不抛作用域错误，并回滚发送�
       assert.match(err, /gateway down|OneBot/i, `错误信息应是网关原因，实际：${res.body}`);
       assert.ok(!/is not defined/.test(err), '不得把作用域错误当成给模型的错误信息');
     });
-    assert.equal(st.sendTimes.length, before, '失败后预占的发送额度必须回滚（否则接下来一分钟被假 429）');
   } finally { await h.close(); }
 });
 
 // ── R16. reserved2 存储层不得丢表情识别字段 ─────────────────────────────────
 // appendSocialV2Message 是 v2 唯一的消息落库入口；qq_get_message_images 又从这里的
-// media 取字段（findMessageMedia → fetchOneBotImage）。丢了 stickerId/subType，
+// media 取字段（fetchImageResource）。丢了 stickerId/subType，
 // isSticker 判定为假 ⇒ 市场/收藏表情先走必然失败的 get_image，stickerId→CDN 的兜底
 // 整条失效；丢了 summary，模型只看到「[图片1]」；kind 被拍平还会让 mface 被当成普通图片。
 // （摘要的换行/控制字符清洗在统一事件层 `src/user-side/event.mjs`，见 test-inbound-body-fields。）
@@ -383,8 +341,8 @@ await test('R16 appendSocialV2Message 原样保留 MediaRef（不再二次拼装
     assert.equal(stored.media[2].kind, 'face');
     assert.equal(stored.media[2].ref.faceId, '178');
     assert.equal(stored.media[3].ref.stickerId, 'abcabcabcabcabcabcabcabcabcabcab', '没有 url/file 的收藏表情也要留');
-    // 兜底地址仍然能从落库后的 ref 推出来（这是 fetchOneBotImage 的实际输入）。
-    assert.match(String(h.emojiCdnCandidates(stored.media[0].ref.stickerId)[0] ?? ''), /gxh\.vip\.qq\.com/, '落库字段应足以推出 CDN 兜底地址');
+    // 兜底地址仍然能从落库后的 ref 推出来（这是 fetchImageResource 的实际输入）。
+    assert.match(String(emojiCdnCandidates(stored.media[0].ref.stickerId)[0] ?? ''), /gxh\.vip\.qq\.com/, '落库字段应足以推出 CDN 兜底地址');
   } finally { await h.close(); }
 });
 

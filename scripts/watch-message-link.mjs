@@ -13,6 +13,7 @@
  */
 
 import fs from 'node:fs';
+import { readEvents } from '../src/observability/log-store.mjs';
 import path from 'node:path';
 
 const STATE_DIR = path.join(import.meta.dirname, '..', 'state');
@@ -65,7 +66,7 @@ function stat(values) {
 }
 
 // ── 调度台账 ────────────────────────────────────────────────────────────────
-const scheduling = readLines('scheduling.jsonl').filter((row) => atOf(row) >= since);
+const scheduling = readEvents(path.join(STATE_DIR,'logs'), 'scheduling').filter((row) => atOf(row) >= since);
 const kindOf = (row) => String(row.kind ?? '');
 const deliver = scheduling.filter((row) => kindOf(row) === 'deliver');
 const queue = scheduling.filter((row) => kindOf(row) === 'queue');
@@ -77,7 +78,7 @@ const piggyback = scheduling.filter((row) => kindOf(row) === 'piggyback');
 // ── 出站引用台账 ────────────────────────────────────────────────────────────
 // 模型自己决定引不引用，开关只负责拦下。要判断「引用是不是变少了」，
 // 就得看「本来想引用、被开关拦下（dropped）」与「真的引用了（kept）」的比。
-const outbound = readLines('outbound.jsonl').filter((row) => atOf(row) >= since);
+const outbound = readEvents(path.join(STATE_DIR,'logs'), 'outbound').filter((row) => atOf(row) >= since);
 const quotedKept = outbound.filter((row) => row.quote === 'kept').length;
 const quotedDropped = outbound.filter((row) => row.quote === 'dropped').length;
 // 分母是「有内容或撤销引用的发言数」：只有 dropped 时说明开关被关了，此时引用率应为 0。
@@ -114,7 +115,7 @@ const wakesPerHour = passiveWakes / windowHours;
 const overflowPerDay = (overflowEvents.length / windowHours) * 24;
 
 // ── 回合台账 ────────────────────────────────────────────────────────────────
-const turns = readLines('turn-log.jsonl').filter((row) => (row.startedAt ?? 0) >= since);
+const turns = readLines('logs/traces/turn-log.jsonl').filter((row) => (row.startedAt ?? 0) >= since);
 const terminal = {};
 const via = {};
 for (const row of turns) {
@@ -144,8 +145,8 @@ const stepsStat = stat(turnsUsage.map((row) => row.steps));
 
 // ── 提示词成本 ──────────────────────────────────────────────────────────────
 // ── 在场采样 ────────────────────────────────────────────────────────────────
-// presence.jsonl 每分钟每会话一行：state 不是 idle/suspended 就算「在场」。
-const presenceRows = readLines('presence.jsonl').filter((row) => atOf(row) >= since);
+// presence 事件 每分钟每会话一行：state 不是 idle/suspended 就算「在场」。
+const presenceRows = readEvents(path.join(STATE_DIR,'logs'), 'presence').filter((row) => atOf(row) >= since);
 const presenceByKey = new Map();
 for (const row of presenceRows) {
   const key = String(row.key ?? '');
@@ -183,7 +184,7 @@ const presenceSummary = {
   continuousRatio: turns.length ? continuousTurns / turns.length : null,
 };
 
-const promptRows = readLines('prompt-budget.jsonl').filter((row) => {
+const promptRows = readLines('logs/traces/prompt-budget.jsonl').filter((row) => {
   const at = typeof row.at === 'number' ? row.at : Date.parse(row.at);
   return at >= since;
 });

@@ -6,6 +6,7 @@
 // 分页口径：**只隐藏行，不重建 DOM**（`<tr hidden>`）。这样表单里的 checkbox 始终在
 // 文档里，翻页不会丢取值；折叠行、勾选态、行内事件也不用重新绑定。
 import { esc } from '../../js/ui.js';
+import { foldTable } from '../collapse/collapse.js';
 
 const PAGE_SIZES = [10, 20, 50];
 
@@ -38,9 +39,12 @@ export function selectCellHtml({ value, checked = false, disabled = false, label
 /**
  * 列宽用 `<colgroup><col width="…">` 表达：width 是 HTML 表现属性，不受 CSP 对 style 的拦截；
  * 没写宽度的列由 table-layout:fixed 均分剩余宽度。多选列缺省 44（只容纳一个复选框）。
+ * 树形表是例外：首列不写宽度，改由 table.css 的 auto 布局按当前展开出来的内容自动收窄/变宽。
  */
-function colgroupHtml(columns) {
-  const cells = columns.map((column) => {
+function colgroupHtml(columns, tree = null) {
+  const cells = columns.map((column, index) => {
+    // 树形表首列不写进 colgroup：声明宽度由 tableHtml 写成 data-tree-width，初始化时转成单元格 min-width。
+    if (tree && index === 0) return '<col>';
     const width = column.width ?? (column.select ? 60 : '');
     return `<col${width === '' ? '' : ` width="${String(width).replace('px', '')}"`}>`;
   }).join('');
@@ -49,19 +53,40 @@ function colgroupHtml(columns) {
 
 /**
  * @param {Array<{label:string, width?:number|string, select?:boolean, selectAttrs?:object}>} columns
- * @param {Array<Array<string>>} rows 单元格已是 HTML 片段，调用方自己 esc
+ * @param {Array<Array<string>|{cells:Array<string>, attrs?:object, id?:string, children?:Array, hasChildren?:boolean}>} rows 单元格已是 HTML 片段，调用方自己 esc
+ * @param {{rowKey?:string, expandDepth?:number, indent?:number}} [tree] 传入即按树渲染；不传时保持原平表行为
  */
-export function tableHtml(columns, rows) {
+export function tableHtml(columns, rows, tree = null) {
   const head = `<thead><tr>${columns.map((column) => `<th${column.select ? ' class="table-select"' : ''}>${column.select ? selectHeadCell(column) : esc(column.label)}</th>`).join('')}</tr></thead>`;
   // 行可以只给单元格数组，也可以给 `{ cells, attrs }`：attrs 落到 <tr> 上，
   // 供工具栏的筛选器按 data-filter-<id> 读取（例如会话页按平台 / 类型筛）。
-  const body = rows.map((row) => {
+  const expandDepth = Math.max(0, Number(tree?.expandDepth) || 0);
+  const rowHtml = (row, depth) => {
     const cells = Array.isArray(row) ? row : row.cells;
     const attrs = Array.isArray(row) ? '' : Object.entries(row.attrs || {})
       .map(([name, value]) => ` ${esc(name)}="${esc(String(value))}"`).join('');
+    if (tree) {
+      const id = String(row.id ?? '');
+      const children = Array.isArray(row.children) ? row.children : [];
+      const hasChildren = row.hasChildren ?? children.length > 0;
+      const parent = depth > 1 ? ` data-tree-parent="${esc(row.parentId ?? '')}"` : '';
+      const indent = '<span class="tree-indent" aria-hidden="true"></span>';
+      const toggle = hasChildren
+        ? `<button type="button" class="tree-toggle" data-tree-toggle aria-expanded="${depth <= expandDepth ? 'true' : 'false'}" aria-label="${depth <= expandDepth ? '折叠' : '展开'}"><span class="tree-caret" aria-hidden="true"></span></button>`
+        : '<span class="tree-spacer" aria-hidden="true"></span>';
+      const first = cells[0] ?? '';
+      const cellHtml = cells.map((cell, index) => `<td>${index === 0 ? `<div class="tree-cell">${indent}${toggle}<span class="tree-label">${cell}</span></div>` : cell}</td>`).join('');
+      const own = `<tr data-tree-row data-id="${esc(id)}" data-depth="${depth}"${parent}${attrs}${depth > expandDepth + 1 ? ' hidden' : ''}>${cellHtml}</tr>`;
+      return own + children.map((child) => rowHtml({ ...child, parentId: id }, depth + 1)).join('');
+    }
     return `<tr${attrs}>${cells.map((cell) => `<td>${cell}</td>`).join('')}</tr>`;
-  }).join('');
-  return `<table${columns.some((column) => column.select) ? ' data-select' : ''}>${colgroupHtml(columns)}${head}<tbody>${body}</tbody></table>`;
+  };
+  const body = rows.map((row) => rowHtml(row, 1)).join('');
+  // 树表把首列的声明宽度带出来：它是默认宽度（min-width），展开出更长的路径时列宽自增。
+  const treeAttrs = tree
+    ? ` data-tree data-tree-expand-depth="${expandDepth}" data-tree-width="${esc(String(columns[0]?.width ?? ''))}"`
+    : '';
+  return `<table${columns.some((column) => column.select) ? ' data-select' : ''}${treeAttrs}>${colgroupHtml(columns, tree)}${head}<tbody>${body}</tbody></table>`;
 }
 
 /**
@@ -93,11 +118,19 @@ export function initGroupedTables(root = document) {
   if (!root) return () => {};
   const toggle = (row) => {
     const open = !row.classList.contains('open');
-    row.classList.toggle('open', open);
-    row.setAttribute('aria-expanded', open ? 'true' : 'false');
     const key = row.dataset.group;
-    root.querySelectorAll('tr.group-child').forEach((child) => {
-      if (child.dataset.group === key) child.hidden = !open;
+    const wrap = row.closest('.table-wrap');
+    const live = [...(wrap?.querySelectorAll('tr.group-child') || [])]
+      .filter((child) => child.dataset.group === key);
+    // 行高由表格排版决定，行内高度动画交给折叠组件的公共口径（与树表、<details> 同一档时长）。
+    foldTable(wrap, {
+      open,
+      rows: live,
+      apply: (value) => { for (const child of live) child.hidden = !value; },
+      mark: (value) => {
+        row.classList.toggle('open', value);
+        row.setAttribute('aria-expanded', value ? 'true' : 'false');
+      },
     });
   };
   const onClick = (event) => {
@@ -134,7 +167,15 @@ function pageNumbers(page, pages) {
   return out;
 }
 
-function pagerHtml(page, pages) {
+/**
+ * 分页器按钮组。给「不是表格、但用同一套分页」的动作：卡片墙把它放进自己的
+ * `<nav class="pager">` 里，点击仍走 `[data-pager-page]`。
+ *
+ * @param {number} page 当前页，从 1 开始
+ * @param {number} pages 总页数，至少 1
+ * @returns {string} 上一页 / 页码 / 下一页的按钮 HTML
+ */
+export function pagerHtml(page, pages) {
   const button = (n) => `<button type="button" class="pager-btn${n === page ? ' is-current' : ''}" data-pager-page="${n}"${n === page ? ' aria-current="page"' : ''}>${n}</button>`;
   const steps = pageNumbers(page, pages).map((n) => (n === '…' ? '<span class="pager-gap" aria-hidden="true">…</span>' : button(n))).join('');
   return `<button type="button" class="pager-btn pager-step" data-pager-page="${page - 1}"${page <= 1 ? ' disabled' : ''} aria-label="上一页">‹</button>`
@@ -149,18 +190,20 @@ function pagerHtml(page, pages) {
  *
  * @param {object} [options]
  * @param {boolean} [options.refresh] 渲染「刷新」按钮（点击回调由页面接 `[data-table-refresh]`）
- * @param {Array<{id?:string,label:string,options:Array<{value:string,label:string}>,value?:string}>} [options.filters]
+ * @param {Array<{id?:string,domId?:string,label:string,options:Array<{value:string,label:string}>,value?:string,multi?:boolean}>} [options.filters]
+ *   `multi` 表示行上的 `data-filter-<id>` 以空格分隔多个值，匹配任意一个即通过（例如一个节点属于多个回合）。
  * @param {{placeholder?:string,id?:string,value?:string}} [options.search]
  * @param {string} [options.meta] 右侧统计文案
  * @param {string} [options.metaId] 统计文案的 id（需要动态改文案时用）
  * @param {string} [options.actions] 右侧动作按钮 HTML
+ * @param {string} [options.leading] 工具栏左端、筛选项之前的操作按钮 HTML
  * @param {string} [options.extra] 搜索框之后的行内附注（例如页内开关）
  * @param {string} [options.sideLeading] 统计文案之前的按钮 HTML（主操作想和统计同行时用）
  */
-export function tableToolbarHtml({ refresh = false, filters = [], search = null, meta = '', metaId = '', actions = '', extra = '', sideLeading = '' } = {}) {
-  const hasToolbar = Boolean(search || refresh || filters.length || meta || actions || extra || sideLeading);
+export function tableToolbarHtml({ refresh = false, filters = [], search = null, meta = '', metaId = '', actions = '', leading = '', extra = '', sideLeading = '' } = {}) {
+  const hasToolbar = Boolean(search || refresh || filters.length || meta || actions || leading || extra || sideLeading);
   if (!hasToolbar) return '';
-  const filterHtml = filters.map((filter) => `<select class="table-filter"${filter.domId ? ` id="${esc(filter.domId)}"` : ''} data-filter="${esc(filter.id || filter.label)}" aria-label="${esc(filter.label)}">`
+  const filterHtml = filters.map((filter) => `<select class="table-filter"${filter.domId ? ` id="${esc(filter.domId)}"` : ''} data-filter="${esc(filter.id || filter.label)}"${filter.multi ? ' data-filter-multi="1"' : ''} aria-label="${esc(filter.label)}">`
     + filter.options.map((option) => `<option value="${esc(option.value)}"${String(option.value) === String(filter.value ?? '') ? ' selected' : ''}>${esc(option.label)}</option>`).join('')
     + '</select>').join('');
   const searchHtml = search
@@ -177,6 +220,7 @@ export function tableToolbarHtml({ refresh = false, filters = [], search = null,
     : '';
   return `<div class="table-toolbar">
     <div class="table-toolbar-main">
+      ${leading}
       ${refreshHtml}
       ${filterHtml}
       ${searchHtml}
@@ -226,9 +270,10 @@ export function dataTableHtml({
   fit = false,
   select = null,
   toolbarExtra = '',
+  tree = null,
 }) {
   const toolbar = tableToolbarHtml({ refresh, filters, search, meta, actions, extra: toolbarExtra });
-  const footer = pager
+  const footer = pager && !tree
     ? `<div class="table-footer" data-table-footer>
     <span class="table-footer-summary" data-table-summary></span>
     <nav class="pager" data-pager role="navigation" aria-label="分页"></nav>
@@ -241,9 +286,9 @@ export function dataTableHtml({
   const allColumns = select
     ? [{ label: select.label || '全选', width: select.width || '60px', select: true, selectAttrs: select.attrs || {} }, ...columns]
     : columns;
-  return `<div class="data-table${fit ? ' data-table--fit' : ''}" data-table data-page-size="${esc(String(pageSize))}" data-empty="${esc(empty)}">
+  return `<div class="data-table${fit ? ' data-table--fit' : ''}${tree ? ' data-table--tree' : ''}" data-table${tree ? ' data-tree' : ''} data-page-size="${esc(String(pageSize))}" data-empty="${esc(empty)}">
   ${toolbar}
-  <div class="table-wrap">${tableHtml(allColumns, rows)}<div class="table-empty" data-table-empty hidden>${esc(empty)}</div></div>
+  <div class="table-wrap">${tableHtml(allColumns, rows, tree)}<div class="table-empty" data-table-empty hidden>${esc(empty)}</div></div>
   ${footer}
 </div>`;
 }
@@ -257,7 +302,142 @@ export function dataTableHtml({
  * @param {{onRefresh?:(table:HTMLElement)=>void}} [hooks]
  */
 export function initDataTables(root = document, hooks = {}) {
-  root.querySelectorAll('[data-table]:not([data-ready])').forEach((table) => setupDataTable(table, hooks));
+  root.querySelectorAll('[data-table]:not([data-ready])').forEach((table) => {
+    if (table.querySelector('table[data-tree]')) setupTreeTable(table, hooks);
+    else setupDataTable(table, hooks);
+  });
+}
+
+function setupTreeTable(table, hooks = {}) {
+  const tbody = table.querySelector('table[data-tree] tbody');
+  if (!tbody) return;
+  table.dataset.ready = '1';
+  const rows = [...tbody.querySelectorAll('tr[data-tree-row]')];
+  const byId = new Map(rows.map((row) => [row.dataset.id, row]));
+  const childrenOf = (row) => rows.filter((item) => item.dataset.treeParent === row.dataset.id);
+  const emptyBox = table.querySelector('[data-table-empty]');
+  const searchInput = table.querySelector('[data-table-search]');
+  const filterEls = [...table.querySelectorAll('[data-filter]')];
+  const meta = table.querySelector('[data-table-meta]');
+  const summary = table.querySelector('[data-table-summary]');
+
+  // 首列默认宽度：页面在 `columns[0].width` 里声明（建议 px；不写就按内容自适应）。
+  // 只写成 min-width，所以展开出更长的路径时列宽会自己变宽，收起后又回到默认值。
+  const treeTable = table.querySelector('table[data-tree]');
+  const widthHint = treeTable?.dataset.treeWidth || '';
+  if (widthHint) {
+    const size = /^\d+(?:\.\d+)?$/.test(widthHint) ? `${widthHint}px` : widthHint;
+    for (const cell of treeTable.querySelectorAll('thead th:first-child, tbody tr > td:first-child')) {
+      cell.style.minWidth = size;
+    }
+  }
+
+  // 渲染状态（aria / 箭头）与行显隐拆开：箭头在点击那一刻就转，行的显出则交给折叠动画的收尾。
+  function markExpanded(row, open) {
+    const button = row.querySelector('[data-tree-toggle]');
+    button?.setAttribute('aria-expanded', open ? 'true' : 'false');
+    button?.setAttribute('aria-label', open ? '折叠' : '展开');
+    if (!open) for (const child of childrenOf(row)) markExpanded(child, false);
+  }
+
+  function showBranch(row, open) {
+    for (const child of childrenOf(row)) {
+      child.hidden = !open;
+      if (!open) showBranch(child, false);
+    }
+  }
+
+  function setExpanded(row, open) {
+    markExpanded(row, open);
+    showBranch(row, open);
+  }
+
+  /** 参与这次折叠动画的行：展开只有下面一层（更深的层级收起时就不在），收起是整棵子树。 */
+  function branchRows(row, deep) {
+    const out = [];
+    for (const child of childrenOf(row)) {
+      out.push(child);
+      if (deep) out.push(...branchRows(child, true));
+    }
+    return out;
+  }
+
+  tbody.addEventListener('click', (event) => {
+    const button = event.target.closest?.('[data-tree-toggle]');
+    if (!button) return;
+    const row = button.closest('tr[data-tree-row]');
+    if (!row) return;
+    const open = button.getAttribute('aria-expanded') !== 'true';
+    if (open && !childrenOf(row).length) {
+      // 懒加载：页面在 hooks 里插入子行后自己再调 initDataTables。
+      hooks.onTreeLoad?.(row, () => setExpanded(row, true));
+      button.setAttribute('aria-expanded', 'true');
+      return;
+    }
+    // 与分组表共用同一条折叠动画：单元格内容包 .fold-clip 后过渡高度，行高随内容逐行长出来。
+    foldTable(row.closest('.table-wrap'), {
+      open,
+      rows: branchRows(row, !open),
+      apply: (value) => showBranch(row, value),
+      mark: (value) => markExpanded(row, value),
+    });
+  });
+
+  const matches = (row) => {
+    const keyword = searchInput?.value.trim().toLowerCase() || '';
+    if (keyword && !row.textContent.toLowerCase().includes(keyword)) return false;
+    return filterEls.every((el) => {
+      const wanted = el.value;
+      if (!wanted || wanted === 'all') return true;
+      const own = row.getAttribute(`data-filter-${el.dataset.filter}`);
+      if (own === null) return true;
+      if (el.dataset.filterMulti) return own.split(/\s+/).includes(wanted);
+      return own === wanted;
+    });
+  };
+
+  function applyFilter() {
+    const active = Boolean(searchInput?.value.trim()) || filterEls.some((el) => el.value && el.value !== 'all');
+    const visible = new Set();
+    if (active) {
+      for (const row of rows) {
+        if (!matches(row)) continue;
+        let cursor = row;
+        while (cursor) {
+          visible.add(cursor);
+          cursor = byId.get(cursor.dataset.treeParent);
+        }
+      }
+      for (const row of rows) {
+        if (visible.has(row)) {
+          const parent = byId.get(row.dataset.treeParent);
+          if (parent) setExpanded(parent, true);
+        }
+      }
+    } else {
+      for (const row of rows) visible.add(row);
+    }
+    const isExpanded = (row) => row.querySelector('[data-tree-toggle]')?.getAttribute('aria-expanded') === 'true';
+    const ancestorsOpen = (row) => {
+      let cursor = byId.get(row.dataset.treeParent);
+      while (cursor) {
+        if (!isExpanded(cursor)) return false;
+        cursor = byId.get(cursor.dataset.treeParent);
+      }
+      return true;
+    };
+    for (const row of rows) {
+      row.hidden = !visible.has(row) || !ancestorsOpen(row);
+    }
+    const count = rows.filter((row) => !row.hidden).length;
+    if (emptyBox) emptyBox.hidden = count > 0;
+    if (summary) summary.textContent = `共 ${count} 个节点`;
+    if (meta && !meta.hasAttribute('data-table-meta-fixed')) meta.textContent = `共 ${count} 个节点`;
+  }
+
+  searchInput?.addEventListener('input', applyFilter);
+  filterEls.forEach((el) => el.addEventListener('change', applyFilter));
+  applyFilter();
 }
 
 function setupDataTable(table, hooks) {
@@ -310,7 +490,9 @@ function setupDataTable(table, hooks) {
       const wanted = state.filters[el.dataset.filter];
       if (!wanted || wanted === 'all') return true;
       const own = row.getAttribute(`data-filter-${el.dataset.filter}`);
-      return own === null ? true : own === wanted;
+      if (own === null) return true;
+      if (el.dataset.filterMulti) return own.split(/\s+/).includes(wanted);
+      return own === wanted;
     });
   };
 

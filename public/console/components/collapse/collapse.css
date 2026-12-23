@@ -1,4 +1,5 @@
-/* 折叠组：<details class="settings-group"> 的标题、箭头、展开记忆与内部行距。 */
+/* 折叠组：<details class="settings-group"> 的标题、箭头、展开记忆与内部行距。
+   展开 / 收起的高度动画不在这里：所有 <details> 共用 css/base.css 的 details::details-content 那一条。 */
 
 .settings-group {
   border:1px solid var(--card-border);
@@ -26,7 +27,6 @@
 
 .settings-group[open] summary {
   border-bottom:1px solid var(--card-border);
-  background:var(--surface-open);
   border-radius:11px 11px 0 0
 }
 
@@ -123,16 +123,14 @@
   border-right:1.6px solid var(--muted-soft);
   border-bottom:1.6px solid var(--muted-soft);
   transform:rotate(45deg);
-  transition:transform .22s ease
+  transition:transform var(--fold-dur) var(--fold-ease)
 }
 
 .settings-group[open] summary::after {
   transform:rotate(-135deg)
 }
 
-.settings-group[open] summary {
-  background:var(--surface-open)
-}
+
 
 /* 非卡片折叠（collapseHtml 的 plain）：去掉外框与底色，只留一行可点的小标题。
    用在卡片内部的分类分组，以及详情页的附注段（原始声明这类）。 */

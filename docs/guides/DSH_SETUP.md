@@ -1,6 +1,6 @@
 # DSH 端安装说明（本机或另一台设备）
 
-`qq-bridge` 仓库本身包含桥接、控制台和插件，但 **DSH 端的一份 agent preset（`bridge`）以及 MCP 挂载** 不在仓库根目录，需要通过本说明安装到目标设备的 DSH 环境中。
+Nexus 仓库本身包含桥接、控制台和插件，但 **DSH 端的一份 agent preset（`bridge`）以及 MCP 挂载** 不在仓库根目录，需要通过本说明安装到目标设备的 DSH 环境中。
 
 ## 安装步骤
 
@@ -10,15 +10,15 @@
 
    ```bash
    git clone https://github.com/XingXuan-Sivan/qq-bridge-nexus.git
-   cd dsh-qq
+   cd qq-bridge-nexus
    ```
 
-   > 默认分支 `main` 当前是已发布的 **v0.2.0**（适配 DSH 0.2.0-rc.2 与 0.2.1）：平台解耦、平台统一与执行体通用化三批同在 0.2.0。clone 默认拿 main，无需切换分支；也可以从 [Releases](https://github.com/XingXuan-Sivan/qq-bridge-nexus/releases) 下载 ZIP。完整部署以 [../DSH_DEPLOYMENT.md](./DSH_DEPLOYMENT.md) 为准。
+   > 也可下载 [正式版 ZIP](https://github.com/XingXuan-Sivan/qq-bridge-nexus/releases)。请按所用版本的说明安装。完整部署见 [DSH 部署指南](./DSH_DEPLOYMENT.md)。
 
 2. **安装依赖**：
 
    ```bash
-   npm install
+   npm ci
    ```
 
    > `postinstall` 会自动修补 `@snowluma/sdk` 的 ESM 打包 bug。
@@ -36,8 +36,8 @@
    - 当前用户侧平台的连接参数：`platforms.users.<平台 id>.transport.wsUrl` / `httpUrl`（例如 `ws://127.0.0.1:3001` / `http://127.0.0.1:3000`，分别对应 OneBot WebSocket 与 HTTP API 端口）
    - `platforms.users.<平台 id>.transport.accessToken`
    - `platforms.agents.<平台 id>.endpoint.authToken`（新版 DSH 的 launch token，用于换取 Cookie；默认留空，桥接会自动从 DSH guard 日志发现，DSH 重启后也会自动重新发现）
-   - `owner`
-   - `allow.private` / `allow.groups`
+   - `owner` 指定所有者，例如 `{"platform":"qq","account":"","id":"12345678"}`。请把示例数字换成管理者的账号。
+   - 核对 `platforms.agents.dsh.options` 里的供应商和模型。启动桥接后先在「全局配置 → 准入」限制被动和主动行为范围，再连接 QQ 后端。空黑名单会放行所有会话。
 
 4. **运行 DSH 端安装脚本**：
 
@@ -45,7 +45,7 @@
    node scripts/install-agent-platform.mjs dsh
    ```
 
-   默认安装到 `web` profile；如果 DSH 使用其他 profile，可以传参：
+   安装脚本自动识别 profile。桌面版通常使用 `desktop`，命令行版通常使用 `web`。如需指定，请在命令末尾传入名称。
 
    ```bash
    node scripts/install-agent-platform.mjs dsh <profile名>

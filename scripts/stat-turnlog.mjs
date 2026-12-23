@@ -1,8 +1,8 @@
-// 回合台账读口：把 state/turn-log.jsonl 汇成一张表，回答「回合是怎么结束的、用了多少步」。
+// 回合台账读口：把 state/logs/traces/turn-log.jsonl 汇成一张表，回答「回合是怎么结束的、用了多少步」。
 //
 //   node scripts/stat-turnlog.mjs                 # 全部
 //   node scripts/stat-turnlog.mjs --since 2026-11-24T00:00:00Z
-//   node scripts/stat-turnlog.mjs --file <path>   # 指定台账文件（默认 state/turn-log.jsonl）
+//   node scripts/stat-turnlog.mjs --file <path>   # 指定台账文件（默认 state/logs/traces/turn-log.jsonl）
 //
 // 只读，不写任何文件。
 import fs from 'node:fs';
@@ -17,7 +17,7 @@ function argOf(name, fallback = null) {
   return process.argv[index + 1] ?? fallback;
 }
 
-const FILE = argOf('file', path.join(ROOT, 'state', 'turn-log.jsonl'));
+const FILE = argOf('file', path.join(ROOT, 'state', 'logs', 'traces', 'turn-log.jsonl'));
 const SINCE = argOf('since', null) ? Date.parse(argOf('since', '')) : null;
 
 function readJsonl(file) {

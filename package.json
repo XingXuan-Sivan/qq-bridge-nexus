@@ -1,9 +1,13 @@
 {
   "name": "qq-bridge-nexus",
-  "version": "0.4.3",
+  "version": "0.5.0",
   "private": true,
   "license": "MIT",
-  "description": "qq-bridge-nexus: SnowLuma / NapCat (OneBot v11) ↔ DeepSeek Harness bridge with cross-group identity by QQ number, layered person memory, member-join awareness, four-layer profiles, and an owner-only QQ admin channel with capability presets and session-level permission filtering. Started from Derpyu520/qq-bridge v0.2.0-r3, now a full rewrite. Targets DSH 0.2.0-rc.2 – 0.2.2-rc.2 (see dsh-baseline.json).",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/XingXuan-Sivan/qq-bridge-nexus.git"
+  },
+  "description": "QQ Bridge Nexus connects chat platforms to AI agents with per-session roles, conversation scheduling, plugins and a web console.",
   "type": "module",
   "engines": {
     "node": ">=22.13.0"
@@ -11,6 +15,7 @@
   "scripts": {
     "start": "node src/bridge.js",
     "test:audit": "node scripts/test-audit.mjs",
+    "test:plugin": "node scripts/test-plugin-actions.mjs && node scripts/test-plugin-kernel.mjs && node scripts/test-plugin-event-contract.mjs && node scripts/test-plugin-contract-io.mjs && node scripts/test-plugin-market.mjs && node scripts/test-manifest-prompt.mjs && node scripts/test-plugin-config-schema.mjs && node scripts/test-transport-plugin.mjs && node scripts/test-agent-provider.mjs && node scripts/test-builtin-plugins.mjs",
     "test:regressions": "node scripts/test-audit-regressions.mjs",
     "test:tck": "node scripts/test-agent-port-tck.mjs",
     "test:agents": "node scripts/test-agent-port.mjs && node scripts/test-acp-port.mjs && node scripts/test-agent-port-tck.mjs",
@@ -26,17 +31,11 @@
     "test-md": "node scripts/test-md-to-plain.mjs",
     "test-wait": "node scripts/test-v2-wait.mjs",
     "test-wait:e2e": "node scripts/test-dsh-v2-wait.mjs",
-    "test-vision": "node scripts/test-vision-media.mjs",
+    "test:media": "node scripts/test-audit.mjs --only test-media-",
     "test-forward": "node scripts/test-forward.mjs",
     "test-slang": "node scripts/test-slang-learn.mjs",
     "test-stickers": "node scripts/test-stickers.mjs",
-    "test-voice": "node scripts/test-voice.mjs",
-    "test-voice:gui": "node scripts/test-voice-gui.mjs",
-    "test-voice:system": "node scripts/test-voice-system.mjs",
     "test-encoding": "node scripts/test-encoding.mjs",
-    "send-voice": "node scripts/send-voice.mjs",
-    "voice-gui": "cd ../voice-tool && node voice-gui.mjs",
-    "voice-cli": "cd ../voice-tool && node voice-cli.mjs",
     "test-console": "node scripts/test-console.mjs",
     "test:console-ui": "node scripts/test-console-ui.mjs",
     "test:role-card": "node scripts/test-role-card.mjs",
@@ -80,6 +79,7 @@
     "mac-app": "node scripts/build-mac-app.mjs",
     "linux-service": "node scripts/build-linux-service.mjs",
     "verify:imports": "node scripts/check-imports.mjs",
+    "market:index": "node scripts/market-index.mjs",
     "docs:index": "node scripts/gen-docs-index.mjs",
     "docs:index:check": "node scripts/gen-docs-index.mjs --check"
   },
@@ -99,6 +99,9 @@
     "zod": "^4.4.3"
   },
   "devDependencies": {
-    "esbuild": "^0.28.2"
+    "dompurify": "^3.5.0",
+    "esbuild": "^0.28.2",
+    "highlight.js": "^11.12.0",
+    "marked": "^18.4.0"
   }
 }

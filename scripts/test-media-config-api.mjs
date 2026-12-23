@@ -1,4 +1,4 @@
-// 媒体管线的配置端点：「扩展功能 → 媒体处理」那张卡背后的读写。
+// 媒体管线的配置端点：「全局配置 → 媒体处理」那张卡背后的读写。
 //   ① 读：默认值、可注册策略、组件清单与缓存统计一起给；
 //   ② 写：合法配置落盘并立即生效，未注册组件与越界值 400 且不落盘；
 //   ③ 缓存：清除端点按模态或全清，返回删除条数。
@@ -39,8 +39,10 @@ const VALID = {
   kinds: { image: { strategy: 'auto' }, video: { strategy: 'hint' } },
   transformers: {},
   resolvers: { qq: { timeoutMs: 12000, maxBytes: 4000000 } },
+  generators: [],
+  audio: { enabled: false, dir: 'audio', maxBytes: 20971520, maxSeconds: 300, maxPerMinute: 2, maxPerHour: 10 },
+  source: { maxBytes: 67108864, timeoutMs: 30000 },
   storage: { days: 7, maxBytes: 536870912 },
-  derive: { frames: { count: 6, width: 1280 }, ffmpegPath: '' },
   outbound: { maxBytes: 26214400, maxItems: 4 },
 };
 
@@ -78,6 +80,8 @@ test('② 写端点：合法配置落盘并生效，未注册组件与越界值�
       [{ ...VALID, resolvers: { nope: {} } }, /没有注册名为「nope」/],
       [{ ...VALID, kinds: { image: { strategy: 'auto' }, video: { strategy: 'direct' } } }, /不支持策略「direct」/],
       [{ ...VALID, kinds: { image: { strategy: 'transcribe' } } }, /不支持策略「transcribe」/],
+      [{ ...VALID, transformers: { whisper: { endpoint: 'file:///tmp/private' } } }, /HTTP/],
+      [{ ...VALID, audio: { maxSeconds: 0 } }, /1–3600/],
       [{ ...VALID, storage: { days: 31 } }, /1–30/],
       [{ ...VALID, defaults: { strategy: 'auto', budget: { maxItems: 21, maxBytes: 4000000, maxPixels: 2000000 } } }, /0–20/],
       [{ ...VALID, defaults: { strategy: 'auto', budget: { maxItems: 4, maxBytes: 1024, maxPixels: 2000000 } } }, /65536–67108864/],
@@ -108,5 +112,25 @@ test('③ 缓存端点：按模态清与全清都返回删除条数', async () =
     const all = await call(port, '/api/media/clear', { method: 'POST', body: {} });
     assert.equal(all.json.removed, 1);
     assert.equal((await store.stats()).count, 0);
+  });
+});
+
+test('转写密钥不回显，只在服务地址保持一致时沿用', async () => {
+  await withConsole({}, async (h, port) => {
+    const url = '/api/config/media';
+    const secret = 'test-speech-key';
+    const save = async whisper => {
+      const media = { ...VALID, transformers: { whisper } };
+      const result = await call(port, url, { method: 'POST', body: { media } });
+      assert.equal(result.json.ok, true);
+      assert.ok(!JSON.stringify(result.json).includes(secret));
+    };
+    const endpoint = 'https://speech.invalid/transcribe';
+    await save({ endpoint, apiKey: secret });
+    assert.ok(!JSON.stringify((await call(port, url)).json).includes(secret));
+    await save({ endpoint, model: 'local' });
+    assert.equal(h.cfg.media.transformers.whisper.apiKey, secret);
+    await save({ endpoint: 'https://other.invalid/transcribe' });
+    assert.equal(h.cfg.media.transformers.whisper.apiKey, undefined);
   });
 });

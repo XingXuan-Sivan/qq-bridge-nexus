@@ -72,7 +72,7 @@ export function normalizeStickerEntry(raw) {
  * 关键区别：**「文件不存在」和「文件读不动/读坏了」必须分开处理。**
  * 旧实现把两者都吞成 `[]`，而调用方拿到空库后会照常合并、再写回同一个文件 ——
  * 一次截断、一次 AV 占用、一次磁盘写满，就能把 AI 积累的 localNote/tags/usage
- * 永久清零且毫无提示（loadSlang 早已针对同一失败模式做过隔离，这里补齐）。
+ * 永久清零且毫无提示（插件把状态落在自己的 store.json 里，同样要求读写失败可区分）。
  *
  * @param file - 库文件路径。
  * @returns 表情条目数组；文件不存在时为空数组（首次使用的正常情况）。
@@ -99,7 +99,7 @@ export function loadStickerStore(file) {
 export function saveStickerStore(file, entries) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
-  // 失败时必须自己清掉临时文件（对齐 saveSlang 的写法）：写盘中途报错（磁盘满、杀软占用）
+  // 失败时必须自己清掉临时文件（同样是先写临时文件再 rename）：写盘中途报错（磁盘满、杀软占用）
   // 会在 state/ 里永久留下 stickers.json.<pid>.<hex>.tmp —— 名字带随机串，没人会再去清理它，
   // 而且下次排查"表情库为什么不对"时这些残留文件会让人以为写入成功了。
   try {

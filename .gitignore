@@ -11,8 +11,9 @@ workspaces/
 # 外部扩展的数据目录（用户新增的 MCP 配置；秘密只在 state/extensions/secrets.json）
 /extensions/
 config.json
-# 插件内核的本机配置（启用哪些插件、各自的 config 可能含本机地址与服务名），与 config.json 同属不入库
-plugins.json
+# 插件内核的安装目录：运行时由内核建出来，不入库（内置插件在 builtin-plugins/ 随仓库发布）
+# 只忽略仓库根下运行时安装的插件；src/plugins 与页面目录里的 plugins 是源码
+/plugins/
 *.log
 *.bak
 *.bak-*
@@ -106,3 +107,10 @@ _probe/
 
 # 平台话术的出厂副本（运行时生成）
 config/platform/.factory/
+.commitmsg*
+
+# 运行期间由用户或插件创建的人格卡仅保留在本机。内置卡已由 Git 跟踪。
+/roles/*.md
+!/roles/README.md
+!/roles/小鲸鱼.md
+!/roles/傲娇助手.md

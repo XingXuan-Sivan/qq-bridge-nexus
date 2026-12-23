@@ -32,7 +32,7 @@ const DEFAULT_RULES = {
   deny: [
     { name: '本机绝对路径（Windows 用户目录）', pattern: '[A-Za-z]:\\\\Users\\\\[^\\\\\\s"\'`]{2,}', flags: 'i' },
     { name: '本机绝对路径（非系统盘的顶层目录）', pattern: '(?<![A-Za-z0-9])(?!C:)[A-Za-z]:\\\\[^\\\\\\s"\'`|<>]{2,}\\\\', flags: 'i' },
-    { name: 'QQ 号/群号（9-10 位连续数字）', pattern: '(?<![0-9])[1-9][0-9]{8,9}(?![0-9])', flags: '' },
+    { name: 'QQ 号/群号（9-10 位连续数字）', pattern: '(?<![a-zA-Z0-9])[1-9][0-9]{8,9}(?![a-zA-Z0-9])', flags: '', accountId: true },
     // 真实凭据是**高熵**的；`dea3ce8c408a...` 这种 40 位全 hex 是 git commit SHA，
     // 报它属于纯粹的噪音（会让整个扫描被无视）。所以只报"含非 hex 字符的长串"。
     { name: '疑似令牌/密钥（高熵串）', pattern: '(?<![0-9a-zA-Z])[0-9a-zA-Z_-]{32,}(?![0-9a-zA-Z])', flags: '', requireNonHex: true },
@@ -49,7 +49,7 @@ const DEFAULT_RULES = {
     'scripts/privacy-', 'config.example.json', 'package-lock.json', 'src/sensitive.js',
     // 测试夹具/回归脚本：里面是刻意构造的假 ID 与假凭据
     'scripts/test-', 'scripts/console-ui-', 'scripts/fixtures/', 'scripts/audit-bridge-harness.mjs',
-    'scripts/check-onebot-status.mjs', 'scripts/send-test-group.mjs', 'scripts/send-voice.mjs',
+    'scripts/check-onebot-status.mjs', 'scripts/send-test-group.mjs',
     'scripts/setup-dsh.mjs', 'scripts/patch-', 'scripts/verify-', 'scripts/probe-',
     // ── 以下三项来自一次独立复核：在**全新克隆**里扫描会报 15 条命中，全部是误报，
     //    但它们此前只写在本地 privacy-rules.json（不入库）里，所以对外部验证者而言
@@ -87,9 +87,9 @@ function loadRules() {
 /** 收集候选文件：git 已跟踪 + 未跟踪但未被 ignore 的。git 不可用时退化为目录遍历。 */
 function listFiles() {
   const git = (a) => {
-    const res = spawnSync('git', a, { cwd: ROOT, encoding: 'utf8', timeout: 60000 });
+    const res = spawnSync('git', [...a, '-z'], { cwd: ROOT, encoding: 'utf8', timeout: 60000 });
     if (res.error || res.status !== 0) return null;
-    return (res.stdout ?? '').split('\n').map((s) => s.trim()).filter(Boolean);
+    return (res.stdout ?? '').split('\0').filter(Boolean);
   };
   const tracked = git(['ls-files']);
   if (tracked) {
@@ -219,7 +219,9 @@ for (const rel of files) {
   // ② 内容级：一个文件里同一规则最多报 3 处（带行号），方便直接定位；不要把整文件刷屏。
   for (const rule of rules.deny) {
     let re;
-    try { re = new RegExp(rule.pattern, rule.flags ?? 'g'); }
+    // exec 需要全局匹配才能前进，否则首个被忽略的样例会挡住后续真命中。
+    const flags = rule.flags ?? '';
+    try { re = new RegExp(rule.pattern, flags.includes('g') ? flags : flags + 'g'); }
     catch (error) { console.error(`[privacy-scan] 规则「${rule.name}」正则非法：${error.message}`); continue; }
     re.lastIndex = 0;
     let m;
@@ -233,7 +235,7 @@ for (const rel of files) {
       attempts += 1;
       const value = m[0];
       if (m.index === re.lastIndex) re.lastIndex += 1; // 空匹配保护
-      if (isNoise(value, rule)) continue;
+      if (isNoise(value, rule) || isExample(normalized, value, rule, text, m.index)) continue;
       hits += 1;
       const line = text.slice(0, m.index).split('\n').length;
       findings.push({ kind: 'content', rule: rule.name, file: normalized, line, masked: mask(value) });
@@ -254,7 +256,45 @@ for (const rel of files) {
  *   - 连字符/点号分隔的小写长串：文件名/包名/路径片段（`bridge.js.bak-20260821-1722-currentRoleHint`）。
  * 真凭据是**混合大小写 + 数字**的高熵串，因此下面要求"同时含小写与大写与数字"。
  */
+// 只排除已核对的示例、标识符和变量读取，文件中其余匹配仍需检查。
+function isExample(file, value, rule, text, index) {
+  if (!DEFAULT_RULES.deny.includes(rule)) return false;
+  if (rule.accountId) {
+    // 只在对应文件内识别构建清单字段、测试时间戳和代码常量。
+    switch (file) {
+      case 'builtin-plugins/media-av/builds.json':
+        return /"(?:size|assetId)"\s*:\s*$/.test(text.slice(Math.max(0, index - 30), index));
+      case 'interface-platform/test/e2e.test.mjs':
+      case 'interface-platform/test/units.test.mjs': return value === '1700000000';
+      case 'public/console/components/code-editor/vendor/codemirror.js':
+        return value === '999999999' || value === '4294967295';
+      case 'public/console/pages/config/media-section.js':
+        return ['200000000', '536870912', '268435456'].includes(value);
+      case 'src/scheduler/schedule.js': return value === '2166136261' || value === '4294967296';
+      case 'src/scheduling/config.mjs': return value === '129600000';
+      default: return false;
+    }
+  }
+  switch (file) {
+    case 'docs/spec/OPS_SPEC.md': return value === String.raw`C:\Users\<名字>`;
+    case 'docs/spec/EXTENSION_PLATFORM.md': return value === 'secret:github-token' || value === 'secret:example-token';
+    case 'public/console/pages/mcp/page.js': return value === 'secret:authorization';
+    case 'public/console/components/form/form.js': return value === 'password: passwordField';
+    case 'public/console/components/code-editor/vendor/codemirror.js': return value === 'cm-completionListIncompleteBottom';
+    case 'builtin-plugins/soulkit-memory/index.mjs':
+      return value === 'secret = ctx.state.read' || value === 'Secret:stored.aliasSecret';
+    case 'src/bridge-runtime.js':
+      return value === 'accessToken: cfg.userPlatform' || value === 'accessToken: cfg.userPlatform.accessToken'
+        || value === 'apiKey = stored.apiKey';
+    case 'scripts/dsh-auth-suite.mjs': return value === 'secret = readBrowserSessionSecret';
+    default: return false;
+  }
+}
+
 function isNoise(value, rule) {
+  // 账号本身是纯数字，不能按环境变量或包名过滤。自定义规则也不走默认的示例过滤。
+  if (!DEFAULT_RULES.deny.includes(rule)) return false;
+  if (rule.accountId) return /^(?:1234567890?|9876543210?|10000000[369]|10000000(?:02|05|07|08|10|11|12|13))$/.test(value);
   if (rule.requireNonHex && /^[0-9a-f]+$/i.test(value)) return true;
   if (/^[A-Z0-9_]+$/.test(value)) return true;                       // 环境变量名/常量
   if (/^[a-z0-9._-]+$/.test(value)) return true;                     // 文件名/包名/路径片段

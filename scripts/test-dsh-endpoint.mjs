@@ -121,7 +121,7 @@ test('连接层接线：留空自动识别时，DSH 不可用期间定期重新�
   assert.match(runtime, /const result = await ensurePort\(\)\.probe\(\)/, '探活走 AgentPort.probe');
   assert.match(runtime, /if \(!result\.ok\) throw new Error/, '查询语义要翻译成「抛错即失败」，否则失败永远不判不可用');
   assert.match(runtime, /applyUrl: \(url\) => \{[\s\S]{0,200}client\?\.setBaseUrl\?\.\(url\)/, '切换到新地址');
-  const bridge = fs.readFileSync(new URL('../src/bridge.js', import.meta.url), 'utf8');
+  const bridge = fs.readFileSync(new URL('../src/bridge-runtime.js', import.meta.url), 'utf8');
   assert.ok(!/createDshProbe|dshBaseUrlAuto|resolveAgentBaseUrl/.test(bridge), '桥接不再自己拼装探活与地址重识别');
 });
 

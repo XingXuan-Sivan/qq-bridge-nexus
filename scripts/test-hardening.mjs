@@ -17,11 +17,9 @@ import * as stickerLibrary from '../src/user-side/adapters/qq/sticker/library.mj
 import {
   normalizeSlangEntry,
   capSlangEntries,
-  loadSlang,
-  saveSlang,
   SLANG_MAX_ENTRIES,
   SLANG_STATUS
-} from '../src/slang-learner.js';
+} from '../builtin-plugins/slang/learn.mjs';
 import { CN_HOLIDAYS, CN_HOLIDAYS_2027, isPeakAt } from '../src/model-prices.js';
 import { DSH_PRICE_TABLE } from './dsh-price-fixture.mjs';
 
@@ -83,36 +81,7 @@ assert(capped.entries.some((e) => e.content === '词49'), '同优先级下保留
 assert(capSlangEntries(many, 100).dropped === 0, '未超限时不裁剪');
 assert(SLANG_MAX_ENTRIES > 0, '存在明确的容量上限常量');
 
-// ── 4. 黑话库加载：区分「不存在」与「损坏」 ──────────────────────────────
-const slangFile = path.join(tmp, 'slang.json');
-assert(Array.isArray(loadSlang(slangFile)) && loadSlang(slangFile).length === 0,
-  '文件不存在（首次运行）返回空数组，不报错');
-
-fs.writeFileSync(slangFile, '{ 这不是合法 JSON', 'utf8');
-let corruptNotified = '';
-let threw = false;
-try {
-  loadSlang(slangFile, { onCorrupt: (m) => { corruptNotified = m; } });
-} catch {
-  threw = true;
-}
-assert(threw, '损坏的黑话库抛错，而不是静默返回空数组（否则下一次保存会把数据覆盖掉）');
-assert(corruptNotified.includes('.corrupt-'), '损坏时给出隔离文件路径');
-assert(fs.readdirSync(tmp).some((f) => f.includes('.corrupt-')), '损坏原文确实被另存隔离，未丢失');
-
-fs.writeFileSync(slangFile, '{"not":"an array"}', 'utf8');
-threw = false;
-try { loadSlang(slangFile); } catch { threw = true; }
-assert(threw, '顶层不是数组同样抛错（而不是当成空库）');
-
-// ── 5. saveSlang 落盘即裁剪 ─────────────────────────────────────────────
-const saveResult = saveSlang(slangFile, many, { max: 7 });
-assert(saveResult.entries.length === 7, 'saveSlang 写盘前就裁剪（不会先写大文件再压缩）');
-assert(JSON.parse(fs.readFileSync(slangFile, 'utf8')).length === 7, '磁盘上确实只有 7 条');
-assert(loadSlang(slangFile).length === 7, '写回后可正常读回');
-assert(!fs.readdirSync(tmp).some((f) => f.endsWith('.tmp')), '失败/成功路径都不留下 .tmp 垃圾');
-
-// ── 6. 节假日表覆盖到 2027 ──────────────────────────────────────────────
+// ── 4. 节假日表覆盖到 2027 ──────────────────────────────────────────────
 assert(CN_HOLIDAYS_2027.length >= 30, `2027 节假日表已预置（${CN_HOLIDAYS_2027.length} 天）`);
 assert(CN_HOLIDAYS.includes('2027-01-01'), '内置表包含 2027 元旦');
 assert(isPeakAt(Date.parse('2027-02-08T10:00:00+08:00'), DSH_PRICE_TABLE) === false, '2027 春节（周一）10:00 判为空闲时段');

@@ -24,7 +24,7 @@
 
 | 标记 | 含义 | 例子 |
 | --- | --- | --- |
-| **契约**（通用） | 平台契约里必须声明的字段，所有平台都有；平台没填就用内核默认，表单照常渲染 | 机制提示词与语感提示词、`conversationTypes`、`segments`、`capabilities` 声明、`tools`、`ack/commands/slang` |
+| **契约**（通用） | 平台契约里必须声明的字段，所有平台都有；平台没填就用内核默认，表单照常渲染 | 机制提示词与语感提示词、`conversationTypes`、`segments`、`capabilities` 声明、`tools`、`ack/commands` |
 | **能力门控** | 字段本身是核心的，但**只有平台声明了对应能力/会话类型才渲染**；没声明就不出现（不是渲染成关） | `atMention` 需要 `at`；`quote` 需要 `quote`；拍一拍需要平台事件；表情包需要 `sticker`；媒体限制需要 `image/video/file`；语音需要 `voice` |
 | **平台定义** | 内容由平台自己写，核心只提供槽位与默认 | 提示词正文、词表、别名、表情清单的接入方式 |
 
@@ -42,7 +42,7 @@
 
 | 键 | 类型 | 归属 | social-v2 | social-v1 |
 | --- | --- | --- | --- | --- |
-| `batch.quietMs` | ms | 核心 | 4000 | 0 |
+| `batch.quietMs` | ms | 核心 | 8000 | 0 |
 | `batch.maxWaitMs` | ms | 核心 | 8000 | 0 |
 
 ### 2.2 节奏（pacing）
@@ -57,66 +57,88 @@
 
 | 键 | 类型 | 归属 | v2 | v1 | 说明 |
 | --- | --- | --- | --- | --- | --- |
-| `presence.runMs` | range | 核心 | {300000,300000} | {900000,1800000} | 一段最长活多久（新增） |
-| `presence.checkMs` | ms | 核心 | 30000 | {10000,30000} | 段内回看节奏（新增） |
-| `presence.maxExchanges` | count | 核心 | 12 | 12 | 一段最多交接几次（新增） |
+| `presence.runMs` | range | 核心 | {1800000,1800000} | {900000,1800000} | 一段最长活多久 |
 | `presence.observeMs` | ms | 核心 | 300000 | 0 | 段内静默多久结账 |
-| `presence.waitMs` | ms | 核心 | 45000 | 45000 | `inbox_snapshot(op=wait)` 上限 |
+| `presence.quietMs` | ms | 核心 | 10000 | 0 | 在场窗口的缺省静默：最后一条来信后静这么久才叫醒 |
+| `presence.requestMs` | ms | 核心 | 300000 | 0 | 一次在场窗口的上限；0 = 该平台不提供 `qq_presence` |
 
 ### 2.4 预算（budget）
 
 | 键 | 类型 | 归属 | v2 | v1 | 说明 |
 | --- | --- | --- | --- | --- | --- |
-| udget.wakesPerHour.idle/warm/hot | count×3 | 核心 | 4/8/12 | 0/0/0（0 = 不限） |
-| `budget.sendPerMinute` | count | 核心 | 10 | 8 | 补回：账号级限速（原 `limits.send`） |
-| `budget.sendPerHour` | count | 核心 | 140 | 60 | 补回：同上 |
+| `budget.wakesPerHour` | count | 核心 | 12 | 0 | 每小时最多被主动叫醒几次（0 = 不限） |
+| `budget.sendPerMinute` | count | 核心 | 8 | 8 | 按平台统计最近一分钟发送条数，接近阈值时逐级减速 |
+| `budget.sendDelayCapMs` | ms | 核心 | 5000 | 5000 | 自适应减速间隔上限，填 0 关闭 |
 
 ### 2.5 冷场与主动（spin）
 
 | 键 | 类型 | 归属 | v2 | v1 | 说明 |
 | --- | --- | --- | --- | --- | --- |
-| `spin.afterMs` | ms | 核心 | 1800000 | 360000 | 多久没人说话算冷场 |
-| `spin.probability` | 0–1 | 核心 | 0.2 | 0.25 | 冷场主动开口概率 |
-| `spin.cooldownMs` | ms | 核心 | 5400000 | 1800000 | 两次主动开口间隔 |
+| `spin.idle.enabled` | boolean | 核心 | true | true | 开启冷场试探 |
+| `spin.idle.afterMs` | ms | 核心 | 360000 | 360000 | 参与对话后安静多久才试探，0 关闭 |
+| `spin.idle.probability` | 0–1 | 核心 | 0.25 | 0.25 | 试探概率 |
+| `spin.idle.cooldownMs` | ms | 核心 | 1800000 | 1800000 | 上次发出试探后到下一轮首探的最短间隔 |
+| `spin.idle.retryAfterMs` | ms | 核心 | 120000 | 120000 | 试探没被接住后多久再试 |
+| `spin.idle.maxProbes` | count | 核心 | 0 | 1 | 最多追加几次（0 = 试一次就退） |
+| `spin.proactive.enabled` | boolean | 核心 | true | true | 开启主动开话题 |
+| `spin.proactive.afterMs` | ms | 核心 | 900000 | 1800000 | 长时间没人时主动开话题的阈值 |
+| `spin.proactive.probability` | 0–1 | 核心 | 0.3 | 0.2 | 开话题概率 |
+| `spin.proactive.intervalMs` | range | 核心 | {1800000,5400000} | {2700000,5400000} | 每次随机检查间隔 |
+| `spin.proactive.unansweredMs` | ms | 核心 | 7200000 | 同左 | 主动开话题后无人回应的冷却 |
+| `spin.dynamic.enabled` | boolean | 核心 | true | 同左 | 按发言和时段降低开话题概率 |
+| `spin.dynamic.recentMs` / `recentFactor` | ms / 0–1 | 核心 | 1800000 / 0.5 | 同左 | 最近发过言的时间窗口和系数 |
+| `spin.dynamic.nightStart` / `nightEnd` / `nightFactor` | 小时 / 小时 / 0–1 | 核心 | 23 / 8 / 0.3 | 同左 | 本地时钟，含开始、不含结束，同值关闭 |
+| `spin.dynamic.hourlyCount` / `frequentFactor` | count / 0–1 | 核心 | 5 / 0.3 | 同左 | 近一小时发送条数达到阈值后的系数 |
+
+面板将这三组中的时长换算为分钟。旧字段 `spin.proactive.cooldownMs` 仍可读取，按均值的 0.5–1.5 倍换算为随机区间。新旧字段同时存在时使用新区间。
 
 ### 2.6 引导（steer）
 
 | 键 | 类型 | 归属 | v2 | v1 | 说明 |
 | --- | --- | --- | --- | --- | --- |
 | `steer.gapMs` | ms | 核心 | 800 | 800 | 两条引导最小间隔 |
-| `steer.graceMs` | ms | 核心 | 60000 | 60000 | 回合快结束不再插 |
-| `steer.maxPerTurn` | count | 核心 | 3 | 0 | 一回合最多插几次 |
-| `interrupt.mode` | enum | 核心 | steer | off | steer / preempt / off |
+| `steer.maxPerTurn` | count | 核心 | 3 | 0 | 一回合最多插几次（0 = 一律等回合结束） |
 
 ### 2.7 投递（delivery）
 
 | 键 | 类型 | 归属 | v2 | v1 | 说明 |
 | --- | --- | --- | --- | --- | --- |
 | `delivery.mode` | enum | 核心（`tool` 需 `send`） | tool | forward | 调工具 / 文本直发（预设直接决定） |
-| `delivery.gapMs` | range | 核心 | {800,6000} | {1000,3000} | 连发间隔 |
+| `delivery.gapMs` | range | 核心 | {1000,3000} | {1000,3000} | 条间停顿区间 |
 | `delivery.maxMessageChars` | count | 核心 | 500 | 500 | 单条上限 |
 | `delivery.mergeHalves` | boolean | 核心 | false | false | 半句合并 |
-| `delivery.maxMessagesPerReply` | count | 核心 | 8 | 8 | 一条回复最多拆几条（0=不限） |
-| `delivery.longGapProbability` | 0–1 | 核心 | 0.2 | 0.1 | 偶尔停顿更久的概率（间隔仍由 `gapMs` 决定） |
+| `delivery.maxMessagesPerReply` | count | 核心 | 8 | 8 | 一条回复最多拆几条；超了直接 400 并提示合并（0=不限） |
+| `delivery.longGapProbability` | 0–1 | 核心 | 0.2 | 0.1 | 条间改用长停顿的概率（长停顿固定 5–10 秒） |
 
 ### 2.8 回合（turn）
 
 | 键 | 类型 | 归属 | v2 | v1 | 说明 |
 | --- | --- | --- | --- | --- | --- |
-| `turn.maxMs` | ms | 核心 | 600000 | 1800000 | 单回合硬顶 |
 | `turn.deferred.enabled` | boolean | 核心 | true | true | 允许模型自排下次唤醒（从行为段迁入） |
 | `turn.deferred.minQuietMs / maxQuietMs` | ms | 核心 | 60000 / 600000 | 同左 | 同上 |
 
-### 2.9 注入与上下文
+### 2.9 消息注入
 
-这一组**不在平台页重复定义**：唤醒快照的条数、全文条数、字符上限、是否内联、历史保留量，由**注入块系统**统一管理与配置（promptBlocks 的块级 enabled / maxChars、limits.promptBlocks 的总量与默认值、promptDelivery 的刷新窗口，以及「全局配置 → 消息注入」那一页）。
+每个用户平台的「调度机制」独立维护 `scheduling.messageInjection`。两套预设采用下表初值，切换预设可预览，保存调度只写差异。未读缓冲按消息来源平台裁剪，唤醒与续谈采用同一组窗口、零值和开关规则。自动展开媒体的预算由全局媒体处理控制。
 
-平台页只做两件事：显示当前生效摘要（只读），给一个「去注入块设置」的跳转。调度页不出现这九项，避免两套真相。
+| 键 | 默认 | 范围 | 说明 |
+| --- | --- | --- | --- |
+| `wakeMessageLimit` | 20 | 0–100 | 内联的未读条数，取**最新**这些条；0 = 只报条数与水位 |
+| `unreadLimit` | 30 | 1–100 | 未读缓冲上限；`wakeMessageLimit` 不得大于它 |
+| `fullTextMessages` | 6 | 0–20 | 末尾几条给全文，更早的只给一行 |
+| `wakeRecentLimit` | 4 | 0–20 | 顺带的近期已读条数 |
+| `wakeMaxChars` | 6000 | 500–20000 | 内联总字数上限；超出先丢更早的全文，再折成折叠摘要 |
+| `staleChatMinutes` | 10 | 1–600 | 最新一条超过它就不算实时对话 |
+| `staleSilentMinutes` | 120 | 5–2880 | 超过它按「旧账」处理：默认不回、只收尾；不得小于上一项 |
+| `inlineWakeMessages` | 开 | — | 关掉后整块快照不出现 |
+
+窗口外的更早未读会折成一行摘要随快照给出：水位（`readThroughSeq`）只推进「真正给过模型」的 seq，直接丢会永远卡在旧水位。
 
 ### 2.10 睡眠租约（wake）
 
 | 键 | 类型 | 归属 | v2 | v1 | 说明 |
 | --- | --- | --- | --- | --- | --- |
+| `wake.pauseSpin` | boolean | 核心 | true | true | 有限潜水期间暂停冷场试探和主动开话题 |
 | `wake.infinite` | boolean | 核心 | true | true | 无限期潜水 |
 | `wake.sleepMs` | range | 核心 | {300000,7200000} | 同左 | 一次潜水时长范围 |
 | `wake.noActionLimit` | count | 核心 | 3 | 3 | 连续几次没动就重置 |
@@ -156,7 +178,6 @@
 | `trigger.events.probability` | 0–1 | 核心 | — | 0 |
 | `trigger.events.backlog` | boolean | 核心 | 群聊（非 direct） | 开 |
 | `trigger.events.silenceEnded` | boolean | 核心 | — | 开 |
-| `trigger.events.idle` | boolean | 核心 | — | 关 |
 | `trigger.aliases` | string[] | 平台定义 | — | 见档案（补回） |
 
 ### 3.3 表达与能力（说什么 / 怎么呈现）
@@ -167,7 +188,6 @@
 | `delivery.noQuoteInPrivate` | boolean | 能力门控 | 含 `quote` | 私聊默认不带引用（一对一没有「在回哪句」的歧义） |
 | `send.ack` | string | 契约 | — | 收到确认短句 |
 | `send.commands` | boolean | 契约 | — | 是否响应指令 |
-| `send.slang` | enum | 契约 | — | 群黑话强度 |
 | `media.maxBytes / maxPixels / maxCount` | count×3 | 能力门控 | 有媒体段（`image/video/file`） | 媒体限制 |
 | `voice.enabled` | boolean | 能力门控 | 含 `voice` | 语音 |
 | `capabilities` | string[] | 契约（声明） | — | 平台能力清单，勾选式 |
@@ -182,7 +202,7 @@
 | `sticker.sampleEveryWakes` | count（1–30） | 能力门控 | 同上 | 每几轮换一批参考；到点或收藏条数变了，表情块重新完整出现一次 |
 
 > **落地（2026-11-27，P4b + 表情重做；2026-11-29 参考并进折叠块）**：核心只保留上面四个键，全部要 `sticker` 能力（`FIELD_REQUIRES`）；
-> 表情发送没有专属次数上限：和普通消息共用调度段的 `budget.sendPerMinute` / `budget.sendPerHour`；
+> 表情发送没有专属次数上限：和普通消息共用调度段的 `budget.sendPerMinute` / `budget.sendDelayCapMs`；
 > 能力清单为空的老档案一律放行，渲染与保存读同一张表，所以「看不到的字段也存不进去」。
 > 收藏开关、收藏限速、单张体积是**这个账号的收藏夹规矩**，不进内核——
 > 由平台在 `behaviorFields:` 里声明（QQ 的三个：`stickerCollectEnabled`、`stickerCollectPerHour`、
@@ -223,10 +243,10 @@ behaviorFields:
 ## 4. 渲染规则
 
 1. 调度页：字段集合 = 核心 schema，取值 = 预设/平台覆盖；整页永远渲染。
-2. 行为页：字段集合 = 契约固定项（`prompt.format` / `prompt.contract` / 两份提示词文件、`ack/commands/slang`、`capabilities` 声明、接入五项）+ **按平台声明的能力与事件展开**的门控项。
+2. 行为页：字段集合 = 契约固定项（`prompt.format` / `prompt.contract` / 两份提示词文件、`ack/commands`、`capabilities` 声明、接入五项）+ **按平台声明的能力与事件展开**的门控项。
 3. 门控项在平台没声明时**不出现**（不显示为"关"），避免让人以为"关掉了"。
 4. 平台档案里写了但平台没声明的项（例如没 `sticker` 却写了 `sticker.enabled`）→ 保存时提示「这个平台没有该能力」，不静默保存。
-5. 最小平台：调度页全出；行为页出提示词三份 + `ack/commands/slang` + 接入五项，其余等平台声明能力后再出现。
+5. 最小平台：调度页全出；行为页出提示词三份 + `ack/commands` + 接入五项，其余等平台声明能力后再出现。
 
 ## 5. 预设下拉的判定逻辑
 
@@ -242,11 +262,10 @@ behaviorFields:
 
 | 项 | 归页 | 归属 | 性质 |
 | --- | --- | --- | --- |
-| 注入与上下文九项 | —— | 注入块系统 | 已移交注入块系统统一管理，平台页只读摘要 |
-| `budget.sendPerMinute / sendPerHour` | 调度 | 核心 | 已从 `limits.send` 迁入（P2）：控制台只在这一页改，全局配置页只剩只读拦截计数 |
+| `budget.sendPerMinute / sendDelayCapMs` | 调度 | 核心 | 在本页「额度」卡调整发送节奏，查看实际减速记录 |
 | `delivery.maxMessagesPerReply / longGapProbability` | 调度 | 核心 | 补回 v2 连发节奏（间隔复用 `gapMs`，不设第二套） |
 | `pacing.replyDelayMs` | 调度 | 核心 | 从行为段迁入 |
-| `presence.runMs / checkMs / maxExchanges` | 调度 | 核心 | 新增（在场连续性旋钮） |
+| `presence.runMs / observeMs / quietMs / requestMs` | 调度 | 核心 | 在场窗口四键（`qq_presence`） |
 | `turn.deferred.*` | 调度 | 核心 | 已从行为段迁入（P2）：`turn.deferred.{enabled,minQuietMs,maxQuietMs}` |
 | `delivery.mode` | 调度 | 核心（需 `send`） | 从行为段迁入 |
 | `trigger.events.memberJoin` | 行为 | 能力门控 | 补回 v2 入群问候 |

@@ -40,7 +40,7 @@
 
 桥接不挂 DSH 内置 `tool-web`：联网统一走 `src/mcp/bridge.mjs` 的 `web_search` / `web_fetch`（已做 SSRF 加固）。
 
-桥接只认预设名：`src/bridge.js` 的 `BRIDGE_PRESET_NAME = 'bridge'`，读名单不读正文，也不改产物。
+桥接只认预设名：`src/bridge-runtime.js` 的 `BRIDGE_PRESET_NAME = 'bridge'`，读名单不读正文，也不改产物。
 
 ### 1.2 生成与安装
 
@@ -163,7 +163,7 @@
 4. 成功写 `permissionMirror`；失败保持旧值、记 `permissionError`，会话详情标红。
 5. 漂移：把镜像与 `readPermission()` 回读值比对，不一致就重钉（`reason: 'external-drift'`）。
 
-`/perm` 命令、控制台 PATCH、建会话与 `/panic` 走同一个函数，审计写 `state/admin/audit.jsonl`。
+`/perm` 命令、控制台 PATCH、建会话与 `/panic` 走同一个函数，审计写 `state/logs/audit/admin/audit.jsonl`。
 `/panic` 把全部会话钉到该执行体目录里最严的条目，并退役执行体会话。
 
 ---
@@ -312,3 +312,11 @@
 
 > `scripts/check-profiles.mjs` 的断言清单仍是「行为引擎 / 行为类型 / 行为档案」三件套，0.4.2 删掉 `src/behaviors/`
 > 后该脚本无法运行（`ERR_MODULE_NOT_FOUND`），属代码侧待补项；预设与权限的契约以本文 §1 / §三 为准。
+
+## 请求级系统正文
+
+静态预设只存放可跨会话共用的规则。[AgentPort](../../src/agent-side/port.mjs) 的可选能力 `requestSystem({instance,sessionId})` 仅在同步明确返回 `true` 时可用。适配器须保证请求作用域、排队隔离、工具多步一致、结束或取消后自动失效，恢复、重连、重绑不能继承其他请求的版本。
+
+`prompt(sessionId, {content, requestId, system:{ref, version, nodes}})` 传入本次完整有序节点，每项为 `{id, version, text}`。空数组表示本次无系统正文。在途追加不更新系统段。执行体必须将文本按字面值装配，不覆盖基础指令、不跨请求累积。受理结果的 `systemReceipt:{requestId, ref, version}` 逐项匹配才确认系统装配。只返回 `ok` 不能确认系统段，也不能触发第二次发送。
+
+直通与插件任务不使用聊天系统正文。当前 DSH 不声明此能力，详见[实测边界](../design/WAKE_PROMPT_AND_RULE_REFRESH.md#93-本机-dsh-的判定)。

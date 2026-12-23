@@ -1,5 +1,21 @@
 [
   {
+    "method": "POST",
+    "path": "/api/commands",
+    "body": {
+      "changes": [
+        {
+          "id": "remind",
+          "enabled": true
+        },
+        {
+          "id": "note.add",
+          "permission": "admin"
+        }
+      ]
+    }
+  },
+  {
     "method": "PATCH",
     "path": "/api/extensions/mcp/test-ext",
     "body": {
@@ -125,15 +141,63 @@
     }
   },
   {
+    "method": "POST",
+    "path": "/api/plugins/market/indexes",
+    "body": {
+      "indexes": [
+        {
+          "url": "http://127.0.0.1:3899/index.json",
+          "title": "QQ Bridge 插件市场"
+        },
+        {
+          "url": "http://127.0.0.1:3899/third/index.json",
+          "title": "第三方索引"
+        },
+        {
+          "url": "http://127.0.0.1:3899/added/index.json",
+          "title": ""
+        }
+      ],
+      "active": "http://127.0.0.1:3899/index.json"
+    }
+  },
+  {
     "method": "PUT",
     "path": "/api/platforms/qq/behavior",
     "body": {
       "values": {
         "ack": "",
         "commands": true,
-        "slang": "group",
         "enabled": true,
-        "nudgeChance": 0.2
+        "nudgeChance": 0.35,
+        "collectNudgeChance": 0.3,
+        "samplePerTurn": 8,
+        "sampleEveryWakes": 4
+      },
+      "scheduling": {
+        "trigger.events.private": true,
+        "trigger.events.atMention": true,
+        "trigger.events.quote": true,
+        "trigger.events.nameMention": true,
+        "trigger.events.question": true,
+        "trigger.events.keyword": true,
+        "trigger.events.poke": true,
+        "trigger.events.anyMessage": false,
+        "trigger.ignoreOtherTargets": true,
+        "trigger.backlogCount": 3,
+        "trigger.events.backlog": false,
+        "trigger.events.silenceEnded": true,
+        "trigger.events.member": true,
+        "trigger.events.probability": 0.05,
+        "trigger.events.speakerIds": [],
+        "trigger.events.keywords": [
+          "机器人",
+          "小助手",
+          "ai",
+          "bot"
+        ],
+        "delivery.allowQuote": true,
+        "delivery.noQuoteInPrivate": true
       }
     }
   },
@@ -144,9 +208,133 @@
       "values": {
         "ack": "",
         "commands": true,
-        "slang": "group",
         "enabled": true,
-        "nudgeChance": 0.2
+        "nudgeChance": 0.35,
+        "collectNudgeChance": 0.3,
+        "samplePerTurn": 8,
+        "sampleEveryWakes": 4
+      },
+      "scheduling": {
+        "trigger.events.private": true,
+        "trigger.events.atMention": true,
+        "trigger.events.quote": true,
+        "trigger.events.nameMention": true,
+        "trigger.events.question": true,
+        "trigger.events.keyword": true,
+        "trigger.events.poke": true,
+        "trigger.events.anyMessage": false,
+        "trigger.ignoreOtherTargets": true,
+        "trigger.backlogCount": 3,
+        "trigger.events.backlog": false,
+        "trigger.events.silenceEnded": true,
+        "trigger.events.member": true,
+        "trigger.events.probability": 0.05,
+        "trigger.events.speakerIds": [],
+        "trigger.events.keywords": [
+          "机器人",
+          "小助手",
+          "ai",
+          "bot"
+        ],
+        "delivery.allowQuote": true,
+        "delivery.noQuoteInPrivate": true
+      }
+    }
+  },
+  {
+    "method": "POST",
+    "path": "/api/platforms/qq/behavior/restore",
+    "body": {}
+  },
+  {
+    "method": "POST",
+    "path": "/api/platforms/qq/behavior/restore",
+    "body": {}
+  },
+  {
+    "method": "PUT",
+    "path": "/api/platforms/qq/scheduling",
+    "body": {
+      "preset": "social-v2",
+      "values": {
+        "wake.pauseSpin": true,
+        "wake.infinite": true,
+        "wake.noActionLimit": 3,
+        "batch.directMs": 8000,
+        "batch.quietMs": 2500,
+        "batch.maxWaitMs": 8000,
+        "presence.followMs": 60000,
+        "presence.joinMs": 2500,
+        "presence.listenAfter": 2,
+        "presence.shortWaitMs": 5000,
+        "presence.observeMs": 300000,
+        "presence.quietMs": 10000,
+        "presence.requestMs": 300000,
+        "budget.wakesPerHour": 12,
+        "budget.sendDelayCapMs": 5000,
+        "budget.sendPerMinute": 8,
+        "spin.idle.enabled": true,
+        "spin.idle.afterMs": 360000,
+        "spin.idle.probability": 0.25,
+        "spin.idle.cooldownMs": 1800000,
+        "spin.idle.retryAfterMs": 120000,
+        "spin.idle.maxProbes": 0,
+        "spin.proactive.enabled": true,
+        "spin.proactive.afterMs": 900000,
+        "spin.proactive.probability": 0.3,
+        "spin.proactive.unansweredMs": 7200000,
+        "spin.dynamic.enabled": true,
+        "spin.dynamic.recentMs": 1800000,
+        "spin.dynamic.recentFactor": 0.5,
+        "spin.dynamic.nightStart": 23,
+        "spin.dynamic.nightEnd": 8,
+        "spin.dynamic.nightFactor": 0.3,
+        "spin.dynamic.hourlyCount": 5,
+        "spin.dynamic.frequentFactor": 0.3,
+        "pacing.skipProbability": 0,
+        "pacing.ambientIntervalMs": 60000,
+        "pacing.hotCooldownMs": 15000,
+        "pacing.cooldownMs": 0,
+        "steer.gapMs": 800,
+        "steer.maxPerTurn": 3,
+        "delivery.mode": "tool",
+        "messageInjection.fullTextMessages": 6,
+        "messageInjection.inlineWakeMessages": true,
+        "messageInjection.staleChatMinutes": 10,
+        "messageInjection.staleSilentMinutes": 120,
+        "messageInjection.unreadLimit": 30,
+        "messageInjection.wakeMaxChars": 6000,
+        "messageInjection.wakeMessageLimit": 20,
+        "messageInjection.wakeRecentLimit": 4,
+        "delivery.maxMessageChars": 500,
+        "delivery.mergeHalves": false,
+        "delivery.maxMessagesPerReply": 8,
+        "delivery.longGapProbability": 0.2,
+        "turn.deferred.enabled": true,
+        "wake.sleepMs": {
+          "min": 300000,
+          "max": 7200000
+        },
+        "presence.reviewMs": {
+          "min": 0,
+          "max": 0
+        },
+        "presence.runMs": {
+          "min": 1800000,
+          "max": 1800000
+        },
+        "spin.proactive.intervalMs": {
+          "min": 2100000,
+          "max": 5400000
+        },
+        "pacing.replyDelayMs": {
+          "min": 1200,
+          "max": 3000
+        },
+        "delivery.gapMs": {
+          "min": 1000,
+          "max": 3000
+        }
       }
     }
   },
@@ -156,90 +344,86 @@
     "body": {
       "preset": "social-v2",
       "values": {
-        "trigger.mode": "mention+batch",
-        "trigger.events.private": true,
-        "trigger.events.atMention": true,
-        "trigger.events.quote": true,
-        "trigger.events.nameMention": true,
-        "trigger.events.question": true,
-        "trigger.events.keyword": true,
-        "trigger.events.poke": true,
-        "trigger.events.anyMessage": false,
-        "trigger.events.backlog": true,
-        "trigger.events.silenceEnded": true,
-        "trigger.events.idle": false,
-        "trigger.events.probability": 0,
-        "trigger.events.speakerIds": [],
-        "trigger.events.keywords": [
-          "机器人",
-          "小助手",
-          "ai",
-          "bot"
-        ],
+        "wake.pauseSpin": true,
         "wake.infinite": true,
-        "wake.sleepMs": {
-          "min": 300000,
-          "max": 7200000
-        },
         "wake.noActionLimit": 3,
-        "batch.quietMs": 4000,
+        "batch.directMs": 8000,
+        "batch.quietMs": 2500,
         "batch.maxWaitMs": 8000,
-        "presence.runMs": {
-          "min": 1800000,
-          "max": 1800000
-        },
-        "presence.checkMs": {
-          "min": 30000,
-          "max": 30000
-        },
-        "presence.maxExchanges": 12,
-        "presence.waitMs": 45000,
+        "presence.followMs": 60000,
+        "presence.joinMs": 2500,
+        "presence.listenAfter": 2,
+        "presence.shortWaitMs": 5000,
         "presence.observeMs": 300000,
-        "budget.wakesPerHour.idle": 4,
-        "budget.wakesPerHour.warm": 8,
-        "budget.wakesPerHour.hot": 12,
-        "budget.sendPerMinute": 10,
-        "budget.sendPerHour": 140,
-        "spin.afterMs": 1800000,
-        "spin.probability": 0.2,
-        "spin.cooldownMs": 5400000,
+        "presence.quietMs": 10000,
+        "presence.requestMs": 300000,
+        "budget.wakesPerHour": 12,
+        "budget.sendDelayCapMs": 5000,
+        "budget.sendPerMinute": 8,
+        "spin.idle.enabled": true,
+        "spin.idle.afterMs": 360000,
+        "spin.idle.probability": 0.25,
+        "spin.idle.cooldownMs": 1800000,
+        "spin.idle.retryAfterMs": 120000,
+        "spin.idle.maxProbes": 0,
+        "spin.proactive.enabled": true,
+        "spin.proactive.afterMs": 900000,
+        "spin.proactive.probability": 0.3,
+        "spin.proactive.unansweredMs": 7200000,
+        "spin.dynamic.enabled": true,
+        "spin.dynamic.recentMs": 1800000,
+        "spin.dynamic.recentFactor": 0.5,
+        "spin.dynamic.nightStart": 23,
+        "spin.dynamic.nightEnd": 8,
+        "spin.dynamic.nightFactor": 0.3,
+        "spin.dynamic.hourlyCount": 5,
+        "spin.dynamic.frequentFactor": 0.3,
         "pacing.skipProbability": 0,
+        "pacing.ambientIntervalMs": 60000,
+        "pacing.hotCooldownMs": 15000,
         "pacing.cooldownMs": 0,
-        "pacing.replyDelayMs": {
-          "min": 1200,
-          "max": 3000
-        },
         "steer.gapMs": 800,
-        "steer.graceMs": 60000,
         "steer.maxPerTurn": 3,
-        "interrupt.mode": "steer",
         "delivery.mode": "tool",
-        "delivery.allowQuote": true,
-        "delivery.noQuoteInPrivate": true,
-        "delivery.gapMs": {
-          "min": 800,
-          "max": 6000
-        },
+        "messageInjection.fullTextMessages": 6,
+        "messageInjection.inlineWakeMessages": true,
+        "messageInjection.staleChatMinutes": 10,
+        "messageInjection.staleSilentMinutes": 120,
+        "messageInjection.unreadLimit": 30,
+        "messageInjection.wakeMaxChars": 6000,
+        "messageInjection.wakeMessageLimit": 20,
+        "messageInjection.wakeRecentLimit": 4,
         "delivery.maxMessageChars": 500,
         "delivery.mergeHalves": false,
         "delivery.maxMessagesPerReply": 8,
         "delivery.longGapProbability": 0.2,
-        "turn.maxMs": 600000,
         "turn.deferred.enabled": true,
-        "turn.deferred.minQuietMs": 60000,
-        "turn.deferred.maxQuietMs": 600000
+        "wake.sleepMs": {
+          "min": 300000,
+          "max": 7200000
+        },
+        "presence.reviewMs": {
+          "min": 0,
+          "max": 0
+        },
+        "presence.runMs": {
+          "min": 1800000,
+          "max": 1800000
+        },
+        "spin.proactive.intervalMs": {
+          "min": 2100000,
+          "max": 5400000
+        },
+        "pacing.replyDelayMs": {
+          "min": 1200,
+          "max": 3000
+        },
+        "delivery.gapMs": {
+          "min": 1000,
+          "max": 3000
+        }
       }
     }
-  },
-  {
-    "method": "POST",
-    "path": "/api/platforms/qq/behavior/restore",
-    "body": {}
-  },
-  {
-    "method": "POST",
-    "path": "/api/platforms/qq/behavior/restore",
-    "body": {}
   },
   {
     "method": "PATCH",
@@ -304,6 +488,14 @@
   },
   {
     "method": "POST",
+    "path": "/plugin-api/book/role-sync",
+    "body": {
+      "ref": "ref-温柔助手",
+      "revision": "r1"
+    }
+  },
+  {
+    "method": "POST",
     "path": "/api/roles/create",
     "body": {
       "name": "契约测试角色",
@@ -312,9 +504,9 @@
   },
   {
     "method": "POST",
-    "path": "/api/personas/default",
+    "path": "/api/config/role-default",
     "body": {
-      "uid": "local:契约测试角色"
+      "value": "契约测试角色"
     }
   },
   {
@@ -398,46 +590,6 @@
     "path": "/api/security",
     "body": {
       "rehardenStateDir": true
-    }
-  },
-  {
-    "method": "POST",
-    "path": "/api/slang",
-    "body": {
-      "content": "测试词条",
-      "meaning": "很棒",
-      "usage": "赞美",
-      "example": "这个效果很棒。"
-    }
-  },
-  {
-    "method": "POST",
-    "path": "/api/slang/demo-candidate/confirm",
-    "body": {
-      "meaning": "感到安慰",
-      "usage": "轻松聊天",
-      "example": "有被治愈到。",
-      "risk": "无",
-      "sources": [
-        "https://example.invalid/offline-source"
-      ]
-    }
-  },
-  {
-    "method": "POST",
-    "path": "/api/slang/config",
-    "body": {
-      "enabled": true,
-      "extractMinMessages": 14,
-      "extractCooldownMs": 300000,
-      "inferenceThresholds": [
-        3,
-        6,
-        12
-      ],
-      "injectMax": 8,
-      "workspaceTitle": "QQ 黑话学习",
-      "autoResearch": true
     }
   },
   {

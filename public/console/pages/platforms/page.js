@@ -13,10 +13,11 @@ import { esc } from '../../js/ui.js';
 import { onPageRefresh, onPageRoute, setConsolePage } from '../../js/router.js';
 import { cardHtml } from '../../components/card/card.js';
 import { collapseHtml } from '../../components/collapse/collapse.js';
+import { tag } from '../../components/tag/tag.js';
 import { tileHtml } from '../../components/tile/tile.js';
 import { dataTableHtml, initDataTables, tableToolbarHtml } from '../../components/table/table.js';
-import { diagnosticsOf, inboundStateLabel, inboundStateTone, loadPlatforms, registryMeta } from '../../js/registry.js';
-import { mountPlatformDetail, unmountPlatformDetail } from './platform-detail.js';
+import { diagnosticsOf, inboundStateLabel, inboundStateTone, loadPlatforms, platformsLoaded, registryMeta } from '../../js/registry.js';
+import { mountPlatformDetail, selectPlatformTab, unmountPlatformDetail } from './platform-detail.js';
 
 const SIDE_ORDER = ['user', 'agent'];
 const SIDE_LABEL = { user: '用户平台', agent: 'Agent 平台' };
@@ -82,17 +83,17 @@ function tileBadges(meta, item) {
   const diags = diagnosticsOf(item.side, item.id, meta);
   const hasError = diags.some((diag) => diag.level === 'error');
   return [
-    item.active ? '<span class="tag tag--success tag--sm">运行中</span>' : '',
+    item.active ? tag('运行中', { type: 'success', size: 'sm' }) : '',
     // 配置面已改为默认、本进程还没装配：重启后才会变成「运行中」。
-    item.configured && !item.active ? '<span class="tag tag--warning tag--sm">待重启</span>' : '',
+    item.configured && !item.active ? tag('待重启', { type: 'warning', size: 'sm' }) : '',
     // 用户平台多两态：停用的实例不会装配；入站结论是这个实例此刻的真实状态
     // （停用的实例已经有「已停用」徽标，不再叠一枚同名的入站徽标）。
-    item.side === 'user' && item.enabled === false ? '<span class="tag tag--warning tag--sm">已停用</span>' : '',
+    item.side === 'user' && item.enabled === false ? tag('已停用', { type: 'warning', size: 'sm' }) : '',
     item.side === 'user' && item.enabled !== false && item.inboundState?.state
-      ? `<span class="tag ${inboundStateTone(item.inboundState.state)} tag--sm">${esc(inboundStateLabel(item.inboundState.state))}</span>`
+      ? tag(inboundStateLabel(item.inboundState.state), { type: inboundStateTone(item.inboundState.state).replace('tag--', ''), size: 'sm' })
       : '',
-    hasError ? '<span class="tag tag--danger tag--sm">错误</span>' : '',
-    !hasError && diags.length ? '<span class="tag tag--warning tag--sm">警告</span>' : '',
+    hasError ? tag('错误', { type: 'danger', size: 'sm' }) : '',
+    !hasError && diags.length ? tag('警告', { type: 'warning', size: 'sm' }) : '',
   ].filter(Boolean);
 }
 
@@ -104,11 +105,11 @@ function tileHtmlOf(meta, item) {
     badges: tileBadges(meta, item),
     description: SOURCE_HINT[item.source] ?? '',
     tags: [
-      `<span class="tag">${esc(item.id)}</span>`,
-      `<span class="tag">${esc(SOURCE_LABEL[item.source] ?? item.source)}</span>`,
-      item.side === 'user' ? `<span class="tag">${item.inbound ? '可收发' : '只出不进'}</span>` : '',
-      item.side === 'user' && item.behavior ? '<span class="tag">行为表现</span>' : '',
-      item.side === 'agent' ? `<span class="tag">能力 ${(item.capabilities ?? []).length}</span>` : '',
+      item.id,
+      SOURCE_LABEL[item.source] ?? item.source,
+      item.side === 'user' ? (item.inbound ? '可收发' : '只出不进') : '',
+      item.side === 'user' && item.behavior ? '行为表现' : '',
+      item.side === 'agent' ? `能力 ${(item.capabilities ?? []).length}` : '',
     ].filter(Boolean),
     interactive: true,
   });
@@ -259,6 +260,15 @@ function showDetail(meta, item, tab) {
  *   同一个平台同一标签也重挂面板，否则只更新清单（避免切标签时重复拉资产）。
  */
 function paint({ sub = '', tab = '', force = false } = {}) {
+  if (!force && sub && sub === detailKey && sub === route.sub) {
+    route = { sub, tab };
+    selectPlatformTab(tab);
+    return;
+  }
+  if (sub && !platformsLoaded()) {
+    route = { sub, tab };
+    return;
+  }
   const meta = registryMeta();
   paintList(meta);
   const item = findPlatform(meta, sub);
@@ -274,15 +284,16 @@ function paint({ sub = '', tab = '', force = false } = {}) {
   setView('detail');
   const key = keyOf(item);
   const nextTab = String(tab ?? '');
-  if (!force && detailKey === key && route.sub === key && route.tab === nextTab) return;
   route = { sub: key, tab: nextTab };
   detailKey = key;
   showDetail(meta, item, nextTab);
 }
 
 async function refresh({ force = true } = {}) {
+  const current = route;
   await loadPlatforms({ force });
-  paint({ ...route, force: true });
+  // 清单请求返回时可能已经进入了别的详情，不能覆盖新面板。
+  paint({ ...route, force: force && current === route });
 }
 
 // ── 事件与入口 ──────────────────────────────────────────────────────────────
@@ -344,19 +355,19 @@ export function init() {
   const host = document.getElementById('platformHost');
   if (!host) return;
   host.innerHTML = `
-    <div class="page-stack" data-platform-view="list">
+    <div class="stack-page" data-platform-view="list">
       ${listHtml()}
     </div>
-    <div class="page-stack" data-platform-view="detail" hidden></div>`;
+    <div class="stack-page" data-platform-view="detail" hidden></div>`;
   renderToolbar();
   // 事件委托挂在宿主上：清单每次刷新都重建，监听只绑一次。
   host.addEventListener('click', onClick);
   host.addEventListener('keydown', onKey);
   host.addEventListener('input', onSearchInput);
   host.addEventListener('toggle', onToggle, true);
-  onPageRefresh('platforms', () => void refresh());
+  onPageRefresh('platforms', () => void refresh(), { onSamePage: false });
   onPageRoute('platforms', ({ sub, tab }) => paint({ sub, tab }));
-  // 首屏先用启动时预热的快照，不把页面挂在网络上；再强制拉一次拿最新的装配结果。
-  paint();
-  void refresh();
+  // 首屏复用启动时的注册表请求，深链等快照就绪后再解析。
+  if (platformsLoaded()) paint();
+  else void refresh({ force: false });
 }

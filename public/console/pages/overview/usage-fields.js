@@ -64,8 +64,6 @@ export const USAGE_FIELDS = {
           },
           { id: 'usageClear', label: '清空账本', variant: 'danger', small: true },
         ],
-        status: 'usageMsg',
-        statusText: '读取中…',
       },
     ],
   },

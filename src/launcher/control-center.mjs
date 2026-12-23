@@ -26,6 +26,12 @@ import net from 'node:net';
 import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { RESTART_EXIT } from '../lib/bridge-restart.mjs';
+import { createLogStore } from '../observability/log-store.mjs';
+import { terminalWriter } from '../observability/log-format.mjs';
+import { handleLogRequest } from '../observability/log-http.mjs';
+import { operations } from '../observability/log-channel.mjs';
+import { createAuditLog } from '../admin/audit-log.js';
 import { createManagedProcess } from './managed-process.mjs';
 import { inspectSnowLumaDir, snowlumaLaunchSpec, checkSnowLumaUpdate, migrateSnowLumaData, pickFolderDialog, migrationWarning, SNOWLUMA_RELEASES_PAGE } from './snowluma-install.mjs';
 import { redactCredentials, redactKnown } from '../lib/redact.mjs';
@@ -38,7 +44,7 @@ import { CONFIG_VERSION, platformViews, platformsForWrite, readPlatforms, resolv
 import { agentRuntime } from '../agent-side/runtime.mjs';
 // 静态资源守卫与控制台共用一套：解码一次、拒绝穿越/盘符/符号链接/白名单外扩展名。
 import { resolveStaticPath, serveStaticFile } from '../http/static.mjs';
-import { HSTS_HEADER, hostAllowed, originAllowed, readAccessConfig } from '../http/access.mjs';
+import { addressFor, HSTS_HEADER, hostAllowed, originAllowed, publicOrigins, readAccessConfig } from '../http/access.mjs';
 
 const DEFAULT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 // 路径都按「项目根目录」计算；离线测试可以传入临时根目录（见 scripts/test-control-center.mjs）。
@@ -62,6 +68,17 @@ setRoot(DEFAULT_ROOT);
 // 不复制、不参数化路径。控制中心不启动桥接也能独立读到（文件在磁盘上）。
 const SHARED_FILES = new Map([
   ['/shared/tokens.css', { file: path.join(DEFAULT_ROOT, 'public', 'console', 'css', 'tokens.css'), type: 'text/css; charset=utf-8' }],
+  ...[
+    'components/modal/modal.js', 'components/modal/modal.css', 'components/terminal/log-reader.js', 'components/terminal/log-dialogs.js', 'components/terminal/terminal.js', 'js/ui.js',
+    'components/message/message.js', 'components/collapse/collapse.js', 'components/alert/alert.js',
+    'components/card/card.js', 'components/card/card.css', 'components/collapse/collapse.css',
+    'components/key-value/key-value.js', 'components/form/form.js', 'components/table/table.js',
+    'css/grid.css', 'components/form/form.css', 'components/key-value/key-value.css',
+    'components/table/table.css', 'components/search-box/search-box.css',
+  ].map(file => ['/shared/' + file, {
+    file: path.join(DEFAULT_ROOT, 'public', 'console', file),
+    type: file.endsWith('.js') ? 'text/javascript; charset=utf-8' : 'text/css; charset=utf-8',
+  }]),
   ['/shared/terminal.css', { file: path.join(DEFAULT_ROOT, 'public', 'console', 'components', 'terminal', 'terminal.css'), type: 'text/css; charset=utf-8' }],
   ['/shared/theme-boot.js', { file: path.join(DEFAULT_ROOT, 'public', 'console', 'js', 'theme-boot.js'), type: 'text/javascript; charset=utf-8' }],
 ]);
@@ -253,7 +270,7 @@ function bridgeLinkState() {
 
 // ── 主程序 ────────────────────────────────────────────────────────────────────
 
-export async function startControlCenter({ open = true, port: portOverride = null, root = null, bridgeEntry = null, platformEntry = null, installSignalHandlers = true, exitOnShutdown = true, log = (m) => console.log(`[控制中心] ${m}`) } = {}) {
+export async function startControlCenter({ open = true, port: portOverride = null, root = null, bridgeEntry = null, platformEntry = null, installSignalHandlers = true, exitOnShutdown = true, log: onLog } = {}) {
   if (root) setRoot(root);
   fs.mkdirSync(STATE_DIR, { recursive: true });
   const settings = loadSettings();
@@ -265,6 +282,27 @@ export async function startControlCenter({ open = true, port: portOverride = nul
     port: Number(settings.platformPort) > 0 ? Number(settings.platformPort) : PLATFORM_DEFAULT_PORT,
   };
   const platformKey = platformAdminToken();
+  let secrets = [], refreshAt = 0;
+  const redact = line => {
+    if (Date.now() >= refreshAt) {
+      const cfg = bridgeConfig();
+      const views = cfg.valid ? platformConfigOf(cfg.value).views : null;
+      secrets = [token, consoleToken(cfg.value), views?.userPlatform.accessToken, views?.agentPlatform.authToken, platformKey].filter(Boolean);
+      refreshAt = Date.now()+5000;
+    }
+    return redactCredentials(redactKnown(line,secrets));
+  };
+  const store = createLogStore({ root:LOG_DIR, control:true, redact,
+    registered:()=> (settings.services ?? []).map(s => s.builtin ? (s.id === 'bridge' ? 'nexus' : s.id) : 'service-'+s.id),
+    activeBridge:()=>bridge.running, output:onLog ? row=>{ onLog(row.message); return true; } : terminalWriter() });
+  const self = store.run('control-center');
+  const audit = createAuditLog({ file:path.join(LOG_DIR,'audit','control-center','audit.jsonl') });
+  const requestLogs = operations(store);
+  function log(message, fields = {}) {
+    self.append({ level:/失败|异常/.test(message) ? 'ERROR' : /⚠|重启/.test(message) ? 'WARN' : 'INFO',
+      event:fields.serviceId ? 'service.lifecycle' : 'control', component:fields.serviceId || 'launcher',
+      message, attributes:fields });
+  }
   const pageUrl = `http://127.0.0.1:${port}/#t=${token}`;
 
   // 单实例：已有控制中心在跑就直接打开它的页面。
@@ -272,15 +310,10 @@ export async function startControlCenter({ open = true, port: portOverride = nul
   if (lock?.pid && lock.pid !== process.pid && pidAlive(lock.pid) && await portOpen(lock.port || port)) {
     log(`控制中心已在运行（PID ${lock.pid}），直接打开页面`);
     if (open) openBrowser(`http://127.0.0.1:${lock.port || port}/#t=${token}`);
+    await store.close();
     return { alreadyRunning: true };
   }
 
-  const secrets = () => {
-    const cfg = bridgeConfig();
-    const views = cfg.valid ? platformConfigOf(cfg.value).views : null;
-    return [token, consoleToken(cfg.value), String(views?.userPlatform.accessToken ?? ''), String(views?.agentPlatform.authToken ?? ''), platformKey].filter(Boolean);
-  };
-  const redact = (line) => redactCredentials(redactKnown(line, secrets()));
 
   let snowInfo = settings.snowlumaDir ? inspectSnowLumaDir(settings.snowlumaDir) : { ok: false, error: '未选择 SnowLuma 目录' };
   let updateInfo = null;
@@ -288,14 +321,14 @@ export async function startControlCenter({ open = true, port: portOverride = nul
   let napcatUpdate = null;
 
   const bridge = createManagedProcess({
-    name: 'bridge',
-    logDir: LOG_DIR,
-    redact,
+    name: 'bridge', bridgeChannel:!bridgeEntry,
+    requestedRestartCode: RESTART_EXIT,
+    store, lifecycle:log,
     resolveLaunch: () => {
       const cfg = bridgeConfig();
       if (!cfg.valid) return { error: cfg.error };
       if (!fs.existsSync(path.join(ROOT, 'node_modules'))) return { error: '还没有安装依赖：请在项目目录运行 npm ci' };
-      return { command: process.execPath, args: [bridgeEntry ?? path.join(ROOT, 'src', 'bridge.js')], cwd: ROOT, env: { QQ_BRIDGE_SUPERVISED: '1' }, display: 'node src/bridge.js' };
+      return { command: process.execPath, args: [bridgeEntry ?? path.join(ROOT, 'src', 'bridge-runtime.js')], cwd: ROOT, env: { NEXUS_BRIDGE_SUPERVISOR: 'control' }, display: 'node src/bridge.js' };
     },
     // 退出码 2 = 已有另一个桥接实例（锁文件），1 且无配置 = 配置问题：重启也没用。
     shouldRestart: ({ code }) => code !== 0 && code !== 2 && bridgeConfig().valid,
@@ -305,8 +338,7 @@ export async function startControlCenter({ open = true, port: portOverride = nul
 
   const snowluma = createManagedProcess({
     name: 'snowluma',
-    logDir: LOG_DIR,
-    redact,
+    store, lifecycle:log,
     resolveLaunch: () => {
       snowInfo = settings.snowlumaDir ? inspectSnowLumaDir(settings.snowlumaDir) : { ok: false, error: '未选择 SnowLuma 目录' };
       return snowlumaLaunchSpec(snowInfo);
@@ -318,16 +350,14 @@ export async function startControlCenter({ open = true, port: portOverride = nul
   // NapCat：和 SnowLuma 一样只在用户点击时启停，崩溃后不自动拉起
   const napcat = createManagedProcess({
     name: 'napcat',
-    logDir: LOG_DIR,
-    redact,
+    store, lifecycle:log,
     resolveLaunch: () => napcatLaunchSpec(inspectNapCat(settings)),
     shouldRestart: () => false, // 不自动拉起 NapCat
   });
 
   const platform = createManagedProcess({
     name: 'platform',
-    logDir: LOG_DIR,
-    redact,
+    store, lifecycle:log,
     resolveLaunch: () => {
       const entry = platformEntry ?? path.join(platformSettings.dir, 'src', 'index.mjs');
       if (!fs.existsSync(entry)) return { error: `找不到接口平台：${entry}。接口平台默认在仓库里的 interface-platform/（旧版放在桥接目录的同级也认）；也可以在 state/control-center.json 里设 "platformDir"，或设环境变量 QQ_BRIDGE_PLATFORM_DIR` };
@@ -404,8 +434,7 @@ export async function startControlCenter({ open = true, port: portOverride = nul
     if (proc) return proc;
     proc = createManagedProcess({
       name: `service-${service.id}`,
-      logDir: LOG_DIR,
-      redact,
+      store, lifecycle:log,
       resolveLaunch: () => {
         const cwd = path.resolve(ROOT, service.cwd || '.');
         if (!fs.existsSync(cwd)) return { error: `工作目录不存在：${cwd}` };
@@ -424,7 +453,7 @@ export async function startControlCenter({ open = true, port: portOverride = nul
     const proc = procOf(service);
     // 先铺运行时快照再铺服务描述：managed process 的 snapshot 里也有一个 name（进程名），
     // 不能用它覆盖服务显示名。
-    const out = { ...(proc ? proc.snapshot() : { running: false }), ...service, lastSeq: proc?.lastSeq ?? 0, kindLabel: KIND_LABELS[service.kind] ?? KIND_LABELS.process };
+    const out = { ...(proc ? proc.snapshot() : { running: false }), ...service, kindLabel: KIND_LABELS[service.kind] ?? KIND_LABELS.process };
     if (service.kind === 'snowluma') { out.dir = settings.snowlumaDir || ''; out.port = snowInfo?.ok ? snowInfo.webui?.port ?? 0 : 0; }
     if (service.kind === 'napcat') { out.dir = napcatDefaultHome(settings) || ''; out.port = Number(settings.napcatWebuiPort) || 0; }
     if (service.kind === 'bridge') { const cfg = bridgeConfig(); out.port = cfg.valid ? consolePort(cfg.value) : 0; out.dir = ROOT; }
@@ -441,7 +470,7 @@ export async function startControlCenter({ open = true, port: portOverride = nul
   }
 
   async function platformState() {
-    const out = { ...platform.snapshot(), lastSeq: platform.lastSeq, port: platformPort(), dir: platformSettings.dir, installed: fs.existsSync(path.join(platformSettings.dir, 'src', 'index.mjs')) || !!platformEntry, link: bridgeLinkState() };
+    const out = { ...platform.snapshot(), port: platformPort(), dir: platformSettings.dir, installed: fs.existsSync(path.join(platformSettings.dir, 'src', 'index.mjs')) || !!platformEntry, link: bridgeLinkState() };
     out.reachable = await portOpen(out.port);
     out.external = out.reachable && !platform.running;
     out.overview = null;
@@ -566,7 +595,7 @@ export async function startControlCenter({ open = true, port: portOverride = nul
       else {
         const info = inspectNapCat(settings);
         if (!info.ok) steps.push(`没有启动 NapCat：${info.error}`);
-        else { const r = napcat.start(); steps.push(r.ok ? '已启动 NapCat（首次需扫码登录：二维码在 NapCat 日志里）' : `NapCat 启动失败：${r.error}`); }
+        else { const r = napcat.start(); steps.push(r.ok ? '已启动 NapCat（首次登录请在 NapCat 程序区顶部扫码）' : `NapCat 启动失败：${r.error}`); }
       }
     } else {
       throw Object.assign(new Error(`未知后端：${provider}`), { status: 400 });
@@ -645,12 +674,12 @@ export async function startControlCenter({ open = true, port: portOverride = nul
       node: process.versions.node,
       os: process.platform, // 注意：platform 键是接口平台的状态，操作系统放在 os
       root: ROOT,
-      bridge: { ...bridge.snapshot(), lastSeq: bridge.lastSeq },
-      snowluma: { ...snowluma.snapshot(), lastSeq: snowluma.lastSeq, dir: settings.snowlumaDir || null, info: snowInfo, update: updateInfo, lastMigration, releasesPage: SNOWLUMA_RELEASES_PAGE },
+      bridge: { ...bridge.snapshot() },
+      snowluma: { ...snowluma.snapshot(), dir: settings.snowlumaDir || null, info: snowInfo, update: updateInfo, lastMigration, releasesPage: SNOWLUMA_RELEASES_PAGE },
       platform: { ...pl, providers: await platformProviders() },
       services: await Promise.all(settings.services.map(serviceState)),
       napcat: {
-        ...napcat.snapshot(), lastSeq: napcat.lastSeq, info: inspectNapCat(settings), external: !napcat.running && await portOpen(napcatWebuiPort()), home: napcatDefaultHome(settings),
+        ...napcat.snapshot(), info: inspectNapCat(settings), external: !napcat.running && await portOpen(napcatWebuiPort()), home: napcatDefaultHome(settings),
         // 版本：运行中的以后端自报为准（经接口平台）；Windows 上不运行时也能从启动文件旁的 package.json 读到
         version: { runtime: napcatRuntimeVersion(pl.overview), file: napcatFileVersion(settings) },
         update: napcatUpdate,
@@ -669,7 +698,6 @@ export async function startControlCenter({ open = true, port: portOverride = nul
     '  panic                      紧急关闭：全部会话降为只读',
     '  approvals                  查看待审批',
     '  audit [条数]               最近的管理审计记录',
-    '  reconcile                  立刻重新对账群成员名单',
     '  bridge start|stop|restart  启停桥接',
     '  platform start|stop|restart  启停接口平台',
     '  snowluma start|stop        启停 SnowLuma',
@@ -705,11 +733,6 @@ export async function startControlCenter({ open = true, port: portOverride = nul
         const r = await bridgeApi(`/api/admin/audit?limit=${n}`).catch((e) => ({ entries: [], error: e.message }));
         say(r.error ? r.error : [`哈希链：${r.chain?.ok ? '完整' : '不一致'}`, ...r.entries.map((x) => `${x.time} ${x.event} ${x.source ?? ''}`)].join('\n'));
         return { ok: true };
-      }
-      case 'reconcile': {
-        const r = await bridgeApi('/api/people/reconcile', { method: 'POST', body: {} }).catch((e) => ({ ok: false, error: e.message }));
-        say(r.ok ? `对账完成：${JSON.stringify(r.results)}` : `失败：${r.error}`);
-        return { ok: !!r.ok };
       }
       case 'bridge': {
         if (a1 === 'start') { const r = bridge.start(); return r; }
@@ -817,21 +840,29 @@ export async function startControlCenter({ open = true, port: portOverride = nul
         res.writeHead(200, { 'content-type': 'image/png', 'content-length': buf.length, ...SEC });
         return res.end(buf);
       }
-      if (req.method === 'GET' && p === '/api/logs') {
-        const src = { snowluma, platform, napcat }[url.searchParams.get('source')] ?? bridge;
-        return send(200, { ok: true, lines: src.linesSince(Number(url.searchParams.get('after')) || 0, 2000), lastSeq: src.lastSeq });
+      if (p.startsWith('/api/ops/logs/')) {
+        const registry = () => {
+          const installed = (folder,manifest) => {
+            const dir = path.join(ROOT,folder);
+            if (!fs.existsSync(dir)) return [];
+            return fs.readdirSync(dir,{withFileTypes:true}).filter(entry=>entry.isDirectory() &&
+              fs.existsSync(path.join(dir,entry.name,manifest))).map(entry=>entry.name);
+          };
+          return { platforms:installed('profiles/platforms','platform.yml'),
+            plugins:[...installed('builtin-plugins','plugin.json'),...installed('plugins','plugin.json')] };
+        };
+        return await handleLogRequest({ req,res,pathname:p,body,request:requestLogs,audit,send,registry });
       }
       // 打开桥接控制台：把桥接控制台令牌交给（已通过控制中心令牌鉴权的）本页，由页面带 ?token= 打开一次；
-      // 桥接页面收到后存进它自己源（127.0.0.1:<consolePort>）的 localStorage 并立即从地址栏抹掉。用 POST，令牌不进任何 GET 地址。
+      // 桥接收到后把它换成 HttpOnly cookie，令牌随即从地址栏抹掉。用 POST，令牌不进任何 GET 地址。
       if (req.method === 'POST' && p === '/api/bridge/console-link') {
         const cfg = bridgeConfig();
         const port = consolePort(cfg.valid ? cfg.value : {});
         const tok = cfg.valid ? consoleToken(cfg.value) : '';
-        // 配了公网域名时给公网地址：否则从手机/外网点这个链接会指向访问者自己的 127.0.0.1。
-        // 默认不带端口（隧道一般是 443 → 3111）；对外端口特殊时用 access.publicUrl 写全。
+        // 从哪进来就回哪去：本机访问给回环地址，经公网入口进来给公网地址。
+        // 以前是「只要登记过公网域名就一律给公网」，隧道一失效，本地入口也被跳到打不开的域名上。
         const access = readAccessConfig(cfg.valid ? cfg.value?.access : undefined);
-        const base = access.publicUrl
-          || (access.public ? `${access.publicScheme}://${access.publicHosts[0]}` : `http://127.0.0.1:${port}`);
+        const base = addressFor(String(req.headers.host ?? ''), { boundPort: port, access }).origin;
         if (!tok) return send(200, { ok: true, url: `${base}/`, auto: false, note: '还没有桥接控制台令牌（桥接首次启动后生成），打开后需要手动输入' });
         return send(200, { ok: true, url: `${base}/?token=${encodeURIComponent(tok)}`, auto: true });
       }
@@ -988,15 +1019,11 @@ export async function startControlCenter({ open = true, port: portOverride = nul
         return send(200, { ok: true, services: await Promise.all(settings.services.map(serviceState)) });
       }
       {
-        const m = /^\/api\/services\/([a-z0-9][a-z0-9-]{0,31})(?:\/(save|delete|start|stop|restart|logs))?$/.exec(p);
+        const m = /^\/api\/services\/([a-z0-9][a-z0-9-]{0,31})(?:\/(save|delete|start|stop|restart))?$/.exec(p);
         if (m) {
           const [, id, action = ''] = m;
           const svc = findService(id);
           if (!svc) throw svcError(`没有服务 ${id}`, 404);
-          if (action === 'logs' && req.method === 'GET') {
-            const proc = procOf(svc);
-            return send(200, { ok: true, lines: proc ? proc.linesSince(Number(url.searchParams.get('after')) || 0, 800) : [], lastSeq: proc?.lastSeq ?? 0 });
-          }
           if (req.method !== 'POST') throw svcError('不支持的请求方法', 405);
           if (action === 'save') {
             if (svc.builtin) {
@@ -1082,7 +1109,8 @@ export async function startControlCenter({ open = true, port: portOverride = nul
     log(`正在退出（${reason}）：先停止由控制中心启动的进程…`);
     await Promise.allSettled([bridge, snowluma, napcat, platform, ...customProcs.values()].map((p) => p.stop()));
     try { const l = readJson(LOCK_FILE); if (l?.pid === process.pid) fs.unlinkSync(LOCK_FILE); } catch {}
-    await new Promise((r) => server.close(r));
+    await store.close();
+    await new Promise(r=>{ server.close(r); server.closeAllConnections(); });
     if (exitOnShutdown) process.exit(0);
   }
   if (installSignalHandlers) {
@@ -1104,10 +1132,10 @@ export async function startControlCenter({ open = true, port: portOverride = nul
   platform.note('接口平台尚未启动 —— 需要时点击「启动接口平台」。启动后桥接不会自动改道，要经平台收发请在「设置」里点「接入桥接」。');
   snowluma.note(snowInfo.ok ? `SnowLuma 目录：${snowInfo.dir}（${snowInfo.version}）。未启动 —— 需要时点击「启动 SnowLuma」。` : '尚未选择 SnowLuma 目录。');
   const startupAccess = readAccessConfig(bridgeConfig().value?.access);
-  log(`已启动：http://127.0.0.1:${server.address().port}/  （令牌在 state/control-center-token）`);
-  if (startupAccess.public) {
-    log(`公网访问已登记：${startupAccess.publicScheme}://${startupAccess.publicHosts[0]}:${server.address().port}/ （Host/Origin 已放行该域名，鉴权仍需控制中心令牌）`);
-  }
+  const startupPort = server.address().port;
+  const startupHost = startupAccess.bind === '0.0.0.0' || startupAccess.bind === '::' ? '127.0.0.1' : startupAccess.bind;
+  log(['WebUI 地址：', `\t内网：http://${startupHost}:${startupPort}`, ...publicOrigins(startupAccess).map((origin) => `\t公网：${origin}`)].join('\n'));
+  log('控制台令牌保存在 state/control-center-token');
   if (startupAccess.bind !== '127.0.0.1') {
     log(`⚠ 控制中心监听在 ${startupAccess.bind}（不只是本机回环）：任何能到达该端口的人都会看到页面。请确认前面有防火墙或 TLS 反代。`);
   }

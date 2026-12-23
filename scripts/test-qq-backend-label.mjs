@@ -25,7 +25,7 @@ test('称呼：经接口平台写「QQ 后端（经接口平台 · NapCat 版本
 });
 
 test('桥接接线：连上 / 断开的日志问平台的称呼函数，桥接自己不留后端身份', () => {
-  const src = fs.readFileSync(path.join(root, 'src', 'bridge.js'), 'utf8');
+  const src = fs.readFileSync(path.join(root, 'src', 'bridge-runtime.js'), 'utf8');
   assert.ok(!/log\(`SnowLuma 已连接/.test(src));
   assert.ok(!/log\(`SnowLuma 连接断开/.test(src));
   assert.match(src, /log\(`\$\{describeBackend\(\{ viaPlatform: cfg\.userPlatform\?\.viaPlatform === true, backend: info \}\)\} 已连接：/);

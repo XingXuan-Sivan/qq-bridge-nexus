@@ -34,9 +34,20 @@ export function platformOfKey(key) {
   return head.split('@')[0] || '';
 }
 
+// 调用已发起后，只有平台明确拒收才可以重试。
+export function classifySendError(error) {
+  const rejected = error?.code === 'outbound_failed' && !error.uncertain && error.outcome !== 'unknown';
+  return rejected ? 'failed' : 'unknown';
+}
+
 function clamp(value, min, max) {
   return Math.min(Math.max(value, min), max);
 }
+
+// 条间节奏：六成消息连发，四成停 min–max；另有长间隔的条会拉到 5–10 秒。
+const SPLIT_CONTINUOUS_PROBABILITY = 0.6;
+const LONG_GAP_MIN_MS = 5000;
+const LONG_GAP_MAX_MS = 10000;
 
 /**
  * 判断后一条是不是前一条被拆开的后半句。
@@ -109,15 +120,21 @@ export function planOutboundMessages(messages, sendPolicy = {}, { random = Math.
   const gapRange = policy.gapMs ?? {};
   const minGapMs = Math.max(0, Math.round(Number(gapRange.min) || 0));
   const maxGapMs = Math.max(minGapMs, Math.round(Number(gapRange.max) || 0));
+  const longGapProbability = Math.min(1, Math.max(0, Number(policy.longGapProbability) || 0));
 
   const items = merged.map((item, index) => {
     const chars = [...item.text].length;
     let delayMs = 0;
     if (index > 0) {
-      // 间隔只由「上一条多长」和一次随机决定：长句后面多等一会儿，短句接得快。
-      // 0.6/0.4 的比重是手感：字数解释大部分间隔，剩下的留给随机，否则节奏像节拍器。
-      const weight = Math.min(1, chars / 60) * 0.6 + random() * 0.4;
-      delayMs = Math.round(minGapMs + (maxGapMs - minGapMs) * weight);
+      // 三种节奏，和 main 的 send-burst 一致：长间隔（打字打一半去看别的）、
+      // 连发（一口气说完）、普通停顿（1–3 秒）。
+      if (longGapProbability > 0 && random() < longGapProbability) {
+        delayMs = LONG_GAP_MIN_MS + Math.round((LONG_GAP_MAX_MS - LONG_GAP_MIN_MS) * random());
+      } else if (random() < SPLIT_CONTINUOUS_PROBABILITY) {
+        delayMs = 0;
+      } else {
+        delayMs = minGapMs + Math.round((maxGapMs - minGapMs) * random());
+      }
     }
     return { text: item.text, chars, delayMs };
   });
@@ -137,12 +154,14 @@ export function planOutboundMessages(messages, sendPolicy = {}, { random = Math.
  * @param {(ms: number) => Promise<void>} [options.sleep]
  * @param {(key: string) => string} [options.platformOf]
  * @param {(platform: string) => number} [options.minGapMsOf] 平台级最小发送间隔
+ * @param {Function} [options.planSend] 返回本次还需等待的时间和实际开始时的回调
  * @param {() => string} [options.newHandle]
  * @param {() => number} [options.random]
  * @param {(platform: string) => boolean} [options.typingOf] 平台能力位：有没有「正在输入」
  * @param {(job: object) => Promise<void>} [options.sendTyping]
  */
 export function createOutbox({
+  journal = null,
   deliver = async () => { throw new Error('outbox: 未配置 deliver'); },
   onFailure = null,
   onDone = null,
@@ -151,6 +170,7 @@ export function createOutbox({
   sleep = defaultSleep,
   platformOf = platformOfKey,
   minGapMsOf = () => 0,
+  planSend = null,
   newHandle = defaultHandle,
   random = Math.random,
   typingOf = null,
@@ -191,12 +211,18 @@ export function createOutbox({
    * 代价是同一平台可能同时有两个调用在路上 —— 跨会话本来就没有顺序承诺，
    * 会话内的先后仍由会话链逐条 await 保证。
    */
-  function physical(platform, task) {
+  function physical(platform, task, key, guard) {
     const previous = platforms.get(platform) ?? Promise.resolve();
     const gate = previous.then(async () => {
-      const wait = (nextSendAt.get(platform) ?? 0) - now();
+      const at = now();
+      // 只有内容发送参与自适应减速。指示器只遵守平台原有最小间隔。
+      const plan = key ? planSend?.(platform, key, at) : null;
+      const wait = Math.max((nextSendAt.get(platform) ?? 0) - at, plan?.waitMs ?? 0);
       if (wait > 0) await sleep(wait);
-      nextSendAt.set(platform, now() + Math.max(0, Number(minGapMsOf(platform)) || 0));
+      guard?.();
+      const started = now();
+      plan?.started(started);
+      nextSendAt.set(platform, started + Math.max(0, Number(minGapMsOf(platform)) || 0));
     });
     const run = gate.then(() => task());
     platforms.set(platform, gate.then(() => {}, () => {}));
@@ -208,11 +234,19 @@ export function createOutbox({
     const sent = [];
     bump(key, 'inflight', 1);
     let outcome;
+    let dispatched = false;
+    let cancelled = false;
+    const offset = opts.resume?.sent ?? 0;
+    const storage = (opts.delivery || opts.resume) ? journal : null;
+    const guard = () => {
+      try { opts.guard?.(); }
+      catch (error) { cancelled = true; throw error; }
+    };
     try {
-      for (let index = 0; index < steps.length; index += 1) {
+      for (let index = offset; index < steps.length; index += 1) {
         const step = steps[index];
         if (Number(step?.delayMs) > 0) await sleep(Number(step.delayMs));
-        if (typeof opts.guard === 'function') opts.guard();
+        guard();
         // 媒体预处理（读文件、内联 base64）放在会话链、平台链之外：
         // 它再慢也只拖住这个会话，不占平台的发送窗口。
         const prepared = typeof step?.prepare === 'function'
@@ -221,13 +255,17 @@ export function createOutbox({
         if (step?.typing && typeof sendTyping === 'function' && typingOf?.(platform)) {
           try {
             await physical(platform, () => sendTyping({ key, platform, handle, index }));
-          } catch (error) {
-            log(`[outbox] ${key} 正在输入提示发送失败（不影响正文）：${error?.message ?? error}`);
+          } catch {
+            log(`[outbox] 句柄 ${handle} 的正在输入提示发送失败（不影响正文）`);
           }
         }
-        const result = await physical(platform, () => (typeof step?.run === 'function'
-          ? step.run({ key, platform, handle, index, prepared })
-          : deliver({
+        const result = await physical(platform, () => {
+          guard();
+          storage?.start(handle, index);
+          dispatched = true;
+          if (typeof step?.run === 'function') return step.run({ key, platform, handle, index, prepared, guard });
+          return deliver({
+            guard,
             key,
             platform,
             handle,
@@ -238,22 +276,34 @@ export function createOutbox({
             atUserId: step?.atUserId ?? opts.atUserId,
             timeoutMs: step?.timeoutMs ?? opts.timeoutMs,
             audit: step?.audit ?? opts.audit,
-          })));
+          });
+        }, key, guard);
+        storage?.confirm(handle, index, result?.messageId);
+        dispatched = false;
         sent.push({ kind: step?.kind ?? 'send', messageId: result?.messageId ?? null, result });
       }
-      outcome = { ok: true, handle, sent };
+      outcome = { ok: true, handle, sent, offset, status: 'delivered' };
       bump(key, 'done', 1);
-      try { onDone?.(outcome); } catch (error) { log(`[outbox] onDone 失败：${error?.message ?? error}`); }
+      try { onDone?.(outcome); } catch { log(`[outbox] 句柄 ${handle} 的成功回调失败`); }
     } catch (error) {
-      outcome = { ok: false, handle, sent, error };
+      // 发起调用之后，只有适配器明确确认未接收的失败才可重试。
+      const code = error?.code;
+      const blocked = cancelled || ['delivery_cancelled', 'outbound_blocked', 'outbound_dropped'].includes(code);
+      const status = blocked ? 'cancelled' : dispatched ? classifySendError(error) : 'failed';
+      try { storage?.fail(handle, status); }
+      catch { log(`[outbox] 回执写入失败 ${handle}`); }
+      outcome = { ok: false, handle, sent, offset, status, error };
       bump(key, 'failed', 1);
-      const failure = { at: new Date(now()).toISOString(), key, handle, error, sent, plan: opts.plan ?? null };
-      try { onFailure?.(failure); } catch (hookError) { log(`[outbox] onFailure 失败：${hookError?.message ?? hookError}`); }
-      log(`[outbox] ${key} 句柄 ${handle} 投递失败：${error?.message ?? error}`);
+      const failure = { at: new Date(now()).toISOString(), key, handle, error, sent, offset, status, attempt: opts.resume?.attempts ?? 1, plan: opts.plan ?? null };
+      if (onFailure) {
+        try { onFailure(failure); } catch { log(`[outbox] 句柄 ${handle} 的投递失败回调异常`); }
+      } else {
+        log(`[outbox] 句柄 ${handle} 投递失败，已确认 ${offset + sent.length} 步`);
+      }
     } finally {
       bump(key, 'inflight', -1);
     }
-    try { opts.onSettled?.(outcome); } catch (error) { log(`[outbox] onSettled 失败：${error?.message ?? error}`); }
+    try { opts.onSettled?.(outcome); } catch { log(`[outbox] 句柄 ${handle} 的结算回调失败`); }
     return outcome;
   }
 
@@ -261,6 +311,17 @@ export function createOutbox({
     if (!key) return Promise.reject(new Error('outbox: 会话 key 不能为空'));
     if (!Array.isArray(steps) || steps.length === 0) return Promise.reject(new Error('outbox: 没有要发送的内容'));
     const handle = opts.handle ?? newHandle();
+    if (opts.delivery || opts.resume) {
+      if (!journal) throw new Error('持久化出站未配置');
+      const row = opts.resume;
+      if (row) {
+        if (row.key !== key || row.handle !== handle || row.total !== steps.length || row.sent >= steps.length ||
+            (opts.delivery && opts.delivery.binding !== row.binding)) throw new Error('出站计划与回执不一致');
+      } else {
+        journal.accept({ ...opts.delivery, handle, key, total: steps.length });
+      }
+    }
+    try { opts.onAccepted?.(handle); } catch { log(`[outbox] 句柄 ${handle} 的受理回调失败`); }
     bump(key, 'queued', 1);
     chainSeq.set(key, (chainSeq.get(key) ?? 0) + 1);
     const previous = sessions.get(key) ?? Promise.resolve();
@@ -318,7 +379,7 @@ export function createOutbox({
     if (!steps.length) return { ok: false, handle, error: '没有可发送的内容' };
     // 后台方案必须自己吞掉 rejection：句柄已经回给模型了，这里再抛只会变成
     // unhandledRejection，把「没发出去」变成「进程报错」。
-    enqueue(key, steps, { ...opts, handle, plan }).catch(() => {});
+    enqueue(key, steps, { ...opts, handle, plan: opts.plan ?? plan }).catch(() => {});
     return { ok: true, handle, queued: true, steps: steps.length };
   }
 
@@ -337,8 +398,7 @@ export function createOutbox({
    * 这个会话的出站队列什么时候空？
    *
    * 兑现条件：此刻链上排的方案都已结束，且期间没有新方案入链。队列本来就空时
-   * 立刻兑现（下一个微任务）。分条投递是后台跑的（0.8–6 秒/条），回合收尾要等它，
-   * 否则第 2 条起就会在许可校验处拿 no_grant。
+   * 立刻兑现（下一个微任务）。
    */
   function whenIdle(key) {
     const wait = () => {

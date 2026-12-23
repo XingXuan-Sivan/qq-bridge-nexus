@@ -31,6 +31,34 @@ export function consoleCsp(nonce) {
   return CONTENT_SECURITY_POLICY.replace("style-src 'self'", `style-src 'self' 'nonce-${safe}'`);
 }
 
+// 插件自带页面（/console-ext/<id>/…）是作者包内的整页文档：控制台用同源 iframe 打开它，
+// 所以只把 frame-ancestors 放宽到 'self'，并允许它写内联样式/脚本（页面必须自包含）。
+// 其余（外链、表单目标、对象嵌入）仍按控制台的收紧口径。
+export const PLUGIN_PAGE_CSP = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-inline'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "connect-src 'self'",
+  "frame-ancestors 'self'",
+  "base-uri 'none'",
+  "form-action 'self'",
+  "object-src 'none'",
+].join('; ');
+
+/** 插件包内资源：HTML 用可被同源 iframe 打开的头，其它资源沿用控制台口径。 */
+export function pluginAssetHeaders(mime) {
+  const html = /^text\/html/i.test(String(mime ?? ''));
+  return {
+    'content-type': mime,
+    'cache-control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    'X-Frame-Options': html ? 'SAMEORIGIN' : 'DENY',
+    'Content-Security-Policy': html ? PLUGIN_PAGE_CSP : CONTENT_SECURITY_POLICY,
+  };
+}
+
 /** 在安全头基础上追加/覆盖本次响应特有的头（不修改冻结的原对象）。 */
 export function securityHeaders(extra = {}) {
   return { ...SECURITY_HEADERS, ...extra };

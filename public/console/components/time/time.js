@@ -11,10 +11,11 @@
  * 否则组件升级时各处手写的那份会落在后面。
  */
 import { esc } from '../../js/ui.js';
+import { builtinIconHtml } from '../icon/icon.js';
 
 const HHMM = /^([01]?\d|2[0-3]):([0-5]\d)$/;
 
-const CLOCK = '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.1" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 4.6V8l2.4 1.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>';
+const CLOCK = builtinIconHtml('clock');
 
 /**
  * 时间字段的标记（配 initTimeFields 用）。

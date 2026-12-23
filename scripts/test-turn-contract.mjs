@@ -10,47 +10,13 @@ import YAML from 'yaml';
 import { createTurns, parseUntil } from '../src/turn/index.mjs';
 import { bridgeHarness } from './audit-bridge-harness.mjs';
 
-function fakeClock(start = 0) {
-  let now = start;
-  let seq = 0;
-  const timers = new Map();
-  return {
-    now: () => now,
-    setTimeout: (fn, ms) => {
-      const id = ++seq;
-      timers.set(id, { at: now + Math.max(0, ms), fn });
-      return id;
-    },
-    clearTimeout: (id) => timers.delete(id),
-    /** 推进时钟，按到期顺序执行（同刻按创建顺序）。 */
-    advance(ms) {
-      const target = now + ms;
-      for (;;) {
-        let next = null;
-        for (const [id, timer] of timers) {
-          if (timer.at > target) continue;
-          if (!next || timer.at < next.timer.at || (timer.at === next.timer.at && id < next.id)) next = { id, timer };
-        }
-        if (!next) break;
-        timers.delete(next.id);
-        now = next.timer.at;
-        next.timer.fn();
-      }
-      now = target;
-    },
-    pending: () => timers.size,
-  };
-}
-
-function harness(opts = {}) {
-  const clock = fakeClock();
+function harness() {
+  let at = 0;
+  const clock = { now: () => at, advance: ms => { at += ms; } };
   const settled = [];
   const turns = createTurns({
     now: clock.now,
-    setTimeout: clock.setTimeout,
-    clearTimeout: clock.clearTimeout,
     onSettle: (turn) => settled.push(turn),
-    ...opts,
   });
   return { turns, clock, settled };
 }
@@ -104,29 +70,18 @@ test('同一会话再开一次：上一个按「去向不明」结账，不并�
   assert.equal(h.turns.activeCount(), 1, '新的那个还在');
 });
 
-test('只有总时长一条线：过程中安静多久都不收尾，touch 也不延长寿命', () => {
+test('长任务在安静、连续调用工具时都保持在途，按实际结束时间收尾', () => {
   const h = harness();
-  h.turns.open('k', {});
-  h.clock.advance(200_000);
-  assert.equal(h.settled.length, 0, '没有静默窗口，安静再久也不收尾');
-  h.turns.touch('k');
-  h.clock.advance(99_000);
+  h.turns.open('k', { sessionId: 's1' });
+  h.clock.advance(7200000);
+  assert.equal(h.turns.touch('k'), true);
+  h.clock.advance(7200000);
   assert.equal(h.settled.length, 0);
-  h.clock.advance(1_500);
-  assert.equal(h.settled.length, 1);
-  assert.equal(h.settled[0].terminal, 'timeout');
-  assert.equal(h.settled[0].via, 'deadline');
-});
-
-test('总上限与活动无关：到点就结账，记成 deadline 超时', () => {
-  const h = harness();  h.turns.open('k', {});
-  for (let i = 0; i < 20; i += 1) {
-    h.clock.advance(20_000);
-    h.turns.touch('k');
-  }
-  const timeout = h.settled.find((turn) => turn.via === 'deadline');
-  assert.ok(timeout, '超过总数上限要有 deadline 收尾');
-  assert.equal(timeout.terminal, 'timeout');
+  assert.equal(h.turns.bind('k', 's1', 12), true);
+  assert.equal(h.turns.bind('k', 's1', 11), false);
+  assert.equal(h.turns.bind('k', 'old', 12), false);
+  h.turns.finish('k', { terminal: 'replied' });
+  assert.equal(h.settled[0].endedAt, 14400000);
 });
 
 test('turn/end 到达即收尾，不等静默计时', () => {
@@ -136,13 +91,6 @@ test('turn/end 到达即收尾，不等静默计时', () => {
   h.turns.settleByEvent('k', { terminal: 'replied', readThroughSeq: 9 });
   assert.equal(h.settled[0].via, 'turn/end');
   assert.equal(h.settled[0].endedAt, 3_000);
-});
-
-test('关掉之后不再有计时器残留', () => {
-  const h = harness();
-  h.turns.open('k', {});
-  h.turns.finish('k', { terminal: 'silent' });
-  assert.equal(h.clock.pending(), 0, '结账要清掉静默与上限两个计时器');
 });
 
 test('parseUntil：只认「等多久」，超上限钳断，写不清楚返回 null', () => {
@@ -157,7 +105,7 @@ test('parseUntil：只认「等多久」，超上限钳断，写不清楚返回 
   assert.equal(parseUntil('until they answer'), null);
 });
 
-// ── 桥接侧：until 必须服从平台 scheduling.turn.deferred（DEV-017） ──────────────
+// ── 桥接侧：until 必须服从平台调度段的睡眠租约（DEV-017） ──────────────────────
 const KEY = 'qq:group:456';
 
 /** 直接改夹具平台声明，模拟用户改 yml 后下一回合立即生效。 */
@@ -170,10 +118,19 @@ function patchDeferred(h, patch) {
   fs.writeFileSync(file, YAML.stringify(doc));
 }
 
+/** 睡眠租约（wake.sleepMs）是 range，改一半会被 schema 驳回，调用方要给全 min 与 max。 */
+function patchWakeLease(h, patch) {
+  const file = path.join(h.temp, 'profiles', 'platforms', 'qq', 'platform.yml');
+  const doc = YAML.parse(fs.readFileSync(file, 'utf8'));
+  doc.scheduling = { ...(doc.scheduling ?? {}) };
+  doc.scheduling.wake = { ...(doc.scheduling.wake ?? {}) };
+  doc.scheduling.wake.sleepMs = { ...(doc.scheduling.wake.sleepMs ?? {}), ...patch };
+  fs.writeFileSync(file, YAML.stringify(doc));
+}
+
 async function withBridge(run) {
   const h = await bridgeHarness();
   h.state.profiles[KEY].agentPreset = 'agent-default';
-  assert.equal(h.openTurn(KEY, { operator: true }).ok, true, '先签一张本轮许可');
   const st = h.getSocialV2State(KEY);
   const server = h.startConsoleServer();
   if (!server.listening) await new Promise((resolve) => server.once('listening', resolve));
@@ -200,18 +157,38 @@ async function withBridge(run) {
     req.on('error', reject);
     req.end(JSON.stringify(body));
   });
+  const get = (route) => new Promise((resolve, reject) => {
+    const req = http.request({
+      hostname: '127.0.0.1',
+      port,
+      path: route,
+      method: 'GET',
+      headers: { 'x-console-token': 'fixture-console-token' },
+    }, (res) => {
+      let data = '';
+      res.setEncoding('utf8');
+      res.on('data', (chunk) => { data += chunk; });
+      res.on('end', () => {
+        try { resolve({ status: res.statusCode, json: JSON.parse(data) }); }
+        catch (error) { reject(error); }
+      });
+    });
+    req.on('error', reject);
+    req.end();
+  });
   const finishDeferred = async (until) => {
     assert.equal(h.openBridgeTurn(KEY).terminal ?? 'open', 'open', '回合应处于进行中');
     const res = await post('/api/turn/finish', { key: KEY, terminal: 'deferred', until });
     assert.equal(res.status, 200, JSON.stringify(res.json));
     return res.json;
   };
-  try { await run({ h, finishDeferred, post }); }
+  try { await run({ h, finishDeferred, post, get }); }
   finally { await new Promise((resolve) => server.close(resolve)); await h.close(); }
 }
 
-test('deferred 钳制：until 低于平台 minQuietMs 时抬到下限', async () => {
-  await withBridge(async ({ finishDeferred }) => {
+test('deferred 钳制：until 低于睡眠租约下限时抬到下限', async () => {
+  await withBridge(async ({ h, finishDeferred }) => {
+    patchWakeLease(h, { min: 60_000, max: 7_200_000 });
     const res = await finishDeferred('quiet:5s');
     assert.equal(res.terminal, 'deferred');
     const delay = res.deferred.untilAt - Date.now();
@@ -219,10 +196,11 @@ test('deferred 钳制：until 低于平台 minQuietMs 时抬到下限', async ()
   });
 });
 
-test('deferred 钳制：改 yml 的 minQuietMs 后，下一回合 untilAt 立刻跟着变', async () => {
+test('deferred 钳制：改 yml 的睡眠租约下限后，下一回合 untilAt 立刻跟着变', async () => {
   await withBridge(async ({ h, finishDeferred }) => {
+    patchWakeLease(h, { min: 60_000, max: 7_200_000 });
     const before = (await finishDeferred('quiet:5s')).deferred.untilAt - Date.now();
-    patchDeferred(h, { minQuietMs: 120_000 });
+    patchWakeLease(h, { min: 120_000, max: 7_200_000 });
     const after = (await finishDeferred('quiet:5s')).deferred.untilAt - Date.now();
     assert.ok(before > 50_000 && before <= 62_000, `改前应 60s，实际 ${before}ms`);
     assert.ok(after > 110_000 && after <= 122_000, `改后应 120s，实际 ${after}ms`);
@@ -230,29 +208,30 @@ test('deferred 钳制：改 yml 的 minQuietMs 后，下一回合 untilAt 立刻
   });
 });
 
-test('deferred 钳制：超过 maxQuietMs 的承诺被截断', async () => {
+test('deferred 钳制：超过睡眠租约上限的承诺被截断', async () => {
   await withBridge(async ({ h, finishDeferred }) => {
-    patchDeferred(h, { minQuietMs: 10_000, maxQuietMs: 90_000 });
+    patchWakeLease(h, { min: 10_000, max: 90_000 });
     const delay = (await finishDeferred('quiet:99999s')).deferred.untilAt - Date.now();
     assert.ok(delay > 80_000 && delay <= 92_000, `应截到 90s，实际 ${delay}ms`);
   });
 });
 
 test('提醒档位不存在：注册表只认 wake / context / continuity，reminder 注册被拒且渲染为空', async () => {
-  const { PROMPT_BLOCK_PROFILES, createPromptBlockRegistry } = await import('../src/plugins/prompt-blocks.mjs');
-  assert.deepEqual(PROMPT_BLOCK_PROFILES, ['wake', 'context', 'continuity']);
-  const logs = [];
-  const registry = createPromptBlockRegistry({ log: (line) => logs.push(line) });
-  const ok = registry.register({ id: 'legacy-reminder', render: () => '不该出现的提醒', profiles: ['reminder'] }, 'core');
-  assert.equal(ok, false, 'reminder 档位必须注册不进来');
-  assert.match(logs.join('\n'), /profiles 只能是 wake \/ context \/ continuity 的子集/);
-  assert.equal(registry.renderProfileSync('reminder', {}).parts.length, 0);
-  assert.equal(registry.renderProfileSync('reminder', {}).blocks.length, 0);
+  const { PROMPT_PROFILES } = await import('../src/runtime/prompt-vocab.mjs');
+  const { createPromptRegistry } = await import('../src/runtime/prompt-nodes.mjs');
+  assert.deepEqual(PROMPT_PROFILES, ['wake', 'context', 'continuity']);
+  const registry = createPromptRegistry({ log: () => {} });
+  assert.throws(
+    () => registry.register({ id: 'notice.legacy-reminder', parent: 'notice', render: () => '不该出现的提醒', when: { profiles: ['reminder'] } }, 'core'),
+    /profiles/,
+    'reminder 档位必须注册不进来',
+  );
+  assert.equal(registry.list().length, 0);
 });
 
 test('预览接口不认 reminder 档位：未知档位一律回落成 wake', async () => {
-  await withBridge(async ({ post }) => {
-    const res = await post('/api/prompt-preview', { key: KEY, profile: 'reminder', reason: 'atMention' }, { agentToken: false });
+  await withBridge(async ({ get }) => {
+    const res = await get(`/api/prompt/preview?key=${encodeURIComponent(KEY)}&profile=reminder&reason=atMention`);
     assert.equal(res.status, 200, JSON.stringify(res.json));
     assert.equal(res.json.profile, 'wake', '未知档位必须回落，不能渲染出提醒稿');
     assert.ok(res.json.blocks.length > 0, '唤醒档位应有块');
@@ -269,26 +248,4 @@ test('平台关掉 deferred 后，until 一律降级成 silent', async () => {
     assert.equal(res.terminal, 'silent', '关掉 deferred 就不许再开');
     assert.equal(res.deferred, null);
   });
-});
-
-test('maxMs 给函数时每次开账现取：调度段改了上限，下一回合立刻按新值', () => {
-  // 平台调度段是热改的，回合上限不能只在进程启动时读一次。
-  let cap = 60_000;
-  const h = harness({ maxMs: () => cap });
-
-  h.turns.open('k', { sessionId: 's1', reason: 'direct' });
-  h.clock.advance(59_000);
-  assert.equal(h.settled.length, 0);
-  h.clock.advance(2_000);
-  assert.equal(h.settled.length, 1);
-  assert.equal(h.settled[0].via, 'deadline');
-  assert.equal(h.settled[0].terminal, 'timeout');
-
-  cap = 300_000;
-  h.turns.open('k', { sessionId: 's1', reason: 'direct' });
-  h.clock.advance(120_000);
-  assert.equal(h.settled.length, 1, '新上限是 5 分钟，过 2 分钟不该结账');
-  h.clock.advance(200_000);
-  assert.equal(h.settled.length, 2);
-  assert.equal(h.settled[1].via, 'deadline');
 });

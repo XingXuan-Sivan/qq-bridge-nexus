@@ -17,7 +17,7 @@ export const HEAT_TIERS = ['idle', 'warm', 'hot'];
  * 其余 clock（`timeout`/`resume`/`bootstrap`/`roleRefresh`/`admin`）是恢复与系统事件 ——
  * 被预算拦住的 timeout 会让会话停在「到期且没有定时器」的死态，不能计。
  */
-export const CLOCK_SPEAK_REASONS = Object.freeze(['followup', 'idle', 'silenceEnded', 'probe']);
+export const CLOCK_SPEAK_REASONS = Object.freeze(['followup', 'idle', 'proactive', 'silenceEnded', 'probe']);
 
 /**
  * 这次唤醒该扣哪个桶：`direct` / `ambient` / `null`（不扣）。
@@ -30,17 +30,6 @@ export function bucketTierOf(reason, tier) {
   if (tier === 'clock') return CLOCK_SPEAK_REASONS.includes(base) ? 'ambient' : null;
   if (tier === 'direct' || tier === 'ambient') return tier;
   return null;
-}
-
-/**
- * 回合在跑时，这条新消息要不要直接注进去。
- *
- * 直接找上门的永远注；群聊里的普通消息只在 `hot` 且开关打开时注 —— 冷群注进去只是
- * 打断它写半截的话，热群不注就等于永远晚一轮。
- */
-export function shouldInjectAmbient(heat, policy) {
-  if (!heat || heat.tier !== 'hot') return false;
-  return policy?.heat?.injectAmbient !== false;
 }
 
 /** 内核默认：3 分钟窗口里 5 条算热。 */
@@ -124,7 +113,7 @@ export function effectivePolicy(policy, heatTier = 'warm') {
   if (!policy || !policy.batching || !policy.pacing) return policy;
   const tier = HEAT_TIERS.includes(heatTier) ? heatTier : 'warm';
   const heat = policy.heat ?? DEFAULT_HEAT;
-  const perHour = num(heat.maxWakesPerHour?.[tier], DEFAULT_HEAT.maxWakesPerHour[tier]);
+  const perHour = num(heat.maxWakesPerHour, 0);
   // 0 表示不限：桶容量无限、回填即时，避免「写 0 反而变成最严格」。
   const limited = perHour > 0;
   const refillMs = limited ? Math.round(3600000 / perHour) : 0;

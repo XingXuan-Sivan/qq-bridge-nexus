@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import {
-  DEFAULT_PRESET, DEFAULT_SCHEDULING, SCHEDULING_PRESETS, behaviorSchedulingSpecs, behaviorSchedulingValues,
+  DEFAULT_PRESET, DEFAULT_SCHEDULING, SCHEDULING_SCHEMA, SCHEDULING_PRESETS, behaviorSchedulingSpecs, behaviorSchedulingValues,
   presetOfScheduling, quoteAllowedFor, quoteDropReasonFor, resolveSchedulingConfig,
   schedulingFieldSpecs, schedulingPatchFromFlat, schedulingPresetDiff, schedulingToFlat, toEnginePolicy,
 } from '../src/scheduling/config.mjs';
@@ -19,6 +19,19 @@ let failures = 0;
 const test = (name, run) => {
   try { run(); console.log('PASS', name); } catch (error) { failures++; console.error('FAIL', name, '—', error?.message ?? error); }
 };
+
+test('旧平均间隔兼容，显式关闭保留，新范围优先', () => {
+  const old = { spin: { idle: { afterMs: 0, probability: 0 }, proactive: { cooldownMs: 1200000 } } };
+  const { spin } = resolveSchedulingConfig(old).config;
+  assert.equal(spin.idle.afterMs, 0);
+  assert.equal(spin.idle.probability, 0);
+  assert.deepEqual(spin.proactive.intervalMs, { min: 600000, max: 1800000 });
+  const flat = schedulingPatchFromFlat({ 'spin.proactive.cooldownMs': 1200000 });
+  assert.deepEqual(flat.spin.proactive.intervalMs, spin.proactive.intervalMs);
+  old.spin.proactive.intervalMs = { min: 120000, max: 300000 };
+  assert.deepEqual(resolveSchedulingConfig(old).config.spin.proactive.intervalMs, old.spin.proactive.intervalMs);
+  assert.throws(() => resolveSchedulingConfig({ spin: { proactive: { intervalMs: { min: 900000, max: 600000 } } } }));
+});
 
 // 临时平台目录：platform.yml 与 tools.yml 都按真实形状写。
 function sandbox({ platform, tools }) {
@@ -51,8 +64,6 @@ test('预设只有两档，默认 social-v2', () => {
 test('两档预设的关键差异落在引擎策略上', () => {
   const v1 = resolveSchedulingConfig({}, { preset: 'social-v1' }).config;
   const v2 = resolveSchedulingConfig({}).config;
-  assert.equal(v1.trigger.mode, 'everyMessage');
-  assert.equal(v2.trigger.mode, 'mention+batch');
   assert.deepEqual(v1.presence.runMs, { min: 900000, max: 1800000 });
   assert.deepEqual(v2.presence.runMs, { min: 1800000, max: 1800000 });
   assert.deepEqual(v2.presence.observeMs, 300000);
@@ -83,10 +94,9 @@ test('拼错的键当场报错，并给出最近邻', () => {
 });
 
 test('数值越界按边界生效并留下提示，不静默忽略', () => {
-  const { config, problems } = resolveSchedulingConfig({ turn: { maxMs: 99999999 }, batch: { quietMs: -5 } });
-  assert.equal(config.turn.maxMs, 3600000);
+  const { config, problems } = resolveSchedulingConfig({ batch: { quietMs: -5 } });
   assert.equal(config.batch.quietMs, 0);
-  assert.equal(problems.length, 2);
+  assert.equal(problems.length, 1);
 });
 
 test('R1：没有 send 能力的平台默认落到 social-v1', () => {
@@ -127,12 +137,12 @@ test('平台档案整个缺失时退回内核默认', () => {
 
 test('引擎策略只翻译当前会被读的字段，未接上的机制原样带出', () => {
   const policy = toEnginePolicy(resolveSchedulingConfig({}).config);
-  assert.equal(policy.adaptiveDebounce, true);
-  assert.deepEqual(policy.batching.direct, { quietMs: 0, maxWaitMs: 0 });
-  assert.deepEqual(policy.batching.ambient, { quietMs: 4000, maxWaitMs: 8000 });
+  assert.equal(policy.batching.ambient.quietMs, 8000);
+  assert.deepEqual(policy.batching.direct, { quietMs: 8000, maxWaitMs: 8000 });
+  assert.deepEqual(policy.batching.ambient, { quietMs: 8000, maxWaitMs: 8000 });
   assert.equal(policy.presence.observeMs, 300000);
   assert.equal(policy.steer.maxPerTurn, 3);
-  assert.equal(policy.turn.maxMs, 600000);
+  assert.equal('maxMs' in policy.turn, false);
 });
 
 test('冷却与冷场参数进引擎策略：cooldownMs 可覆盖，skip/spin 各自落位', () => {
@@ -142,12 +152,12 @@ test('冷却与冷场参数进引擎策略：cooldownMs 可覆盖，skip/spin �
 
   const policy = toEnginePolicy(resolveSchedulingConfig({
     pacing: { cooldownMs: 8000, skipProbability: 0.3 },
-    spin: { probability: 0.5, cooldownMs: 600000 },
+    spin: { idle: { probability: 0.5, cooldownMs: 600000 } },
   }).config);
   assert.equal(policy.pacing.cooldownMs, 8000);
   assert.equal(policy.skipProbability, 0.3);
-  assert.equal(policy.spin.probability, 0.5);
-  assert.equal(policy.spin.cooldownMs, 600000);
+  assert.equal(policy.spin.idle.probability, 0.5);
+  assert.equal(policy.spin.idle.cooldownMs, 600000);
 });
 
 test('区间键按整体覆盖，不会被拆成未知子键', () => {
@@ -168,34 +178,34 @@ test('区间键按整体覆盖，不会被拆成未知子键', () => {
   assert.deepEqual(got.config.presence.runMs, { min: 1000, max: 2000 });
 });
 
-test('发言上限与延后回话也在调度段：预设值落位、可选 0、进引擎策略', () => {
+test('发送节奏与延后回话也在调度段：预设值落位、可选 0、进引擎策略', () => {
   const v1 = resolveSchedulingConfig({}, { preset: 'social-v1' }).config;
   const v2 = resolveSchedulingConfig({}).config;
   assert.equal(v1.budget.sendPerMinute, 8);
-  assert.equal(v1.budget.sendPerHour, 60);
-  assert.equal(v2.budget.sendPerMinute, 10);
-  assert.equal(v2.budget.sendPerHour, 140);
+  assert.equal(v1.budget.sendDelayCapMs, 5000);
+  assert.equal(v2.budget.sendPerMinute, 8);
+  assert.equal(v2.budget.sendDelayCapMs, 5000);
   // 0 = 不限：不是「没填」，必须原样留下。
-  assert.equal(resolveSchedulingConfig({ budget: { sendPerMinute: 0, sendPerHour: 0 } }).config.budget.sendPerMinute, 0);
+  assert.equal(resolveSchedulingConfig({ budget: { sendPerMinute: 0, sendDelayCapMs: 0 } }).config.budget.sendPerMinute, 0);
 
-  // 延后回话的边界两档一致（60 秒 ~ 10 分钟），开关可关。
+  // 「稍后再说」只留开关；时长上下界统一走睡眠租约，不再各存一份。
   for (const config of [v1, v2]) {
-    assert.deepEqual(config.turn.deferred, { enabled: true, minQuietMs: 60000, maxQuietMs: 600000 });
+    assert.deepEqual(config.turn.deferred, { enabled: true });
   }
   const closed = resolveSchedulingConfig({ turn: { deferred: { enabled: false } } }).config;
   assert.equal(closed.turn.deferred.enabled, false);
-  assert.equal(closed.turn.deferred.minQuietMs, 60000, '只改开关，时长保留');
+  assert.equal(closed.turn.deferred.minQuietMs, undefined, '时长边界不再单独存');
 
   const policy = toEnginePolicy(v2);
-  assert.equal(policy.budget.sendPerMinute, 10);
-  assert.equal(policy.turn.deferred.maxQuietMs, 600000);
+  assert.equal(policy.budget.sendPerMinute, 8);
+  assert.deepEqual(policy.turn.deferred, { enabled: true });
 });
 
-test('扁平往返与档位判定：52 个叶子、改一个就是自定义、差异只留改过的', () => {
+test('扁平往返与档位判定：覆盖全部配置项、改一个就是自定义、差异只留改过的', () => {
   const v2 = resolveSchedulingConfig({}).config;
   const flat = schedulingToFlat(v2);
-  assert.equal(Object.keys(flat).length, 52);
-  assert.equal(flat['budget.sendPerMinute'], 10);
+  assert.deepEqual(Object.keys(flat).sort(), Object.keys(SCHEDULING_SCHEMA).sort());
+  assert.equal(flat['budget.sendPerMinute'], 8);
   assert.equal(flat['turn.deferred.enabled'], true);
   assert.deepEqual(flat['presence.runMs'], { min: 1800000, max: 1800000 }, '区间是一整块，不拆成 min/max 键');
 
@@ -215,14 +225,14 @@ test('扁平往返与档位判定：52 个叶子、改一个就是自定义、�
   assert.deepEqual(schedulingPresetDiff(tweaked, 'social-v2'), { budget: { sendPerMinute: 3 } });
 });
 
-test('调度页字段声明：九组卡片（触发面搬去行为页）、字段带中文标签与预设值，区间拆成两格', () => {
+test('调度页字段声明：十二组卡片（触发面搬去行为页）、字段带中文标签与预设值，区间拆成两格', () => {
   const config = resolveSchedulingConfig({ batch: { quietMs: 2500 } }).config;
   const spec = schedulingFieldSpecs(config, { preset: 'social-v2' });
   const sections = spec.filter((item) => item.type === 'section');
-  assert.equal(sections.length, 9);
+  assert.equal(sections.length, 12);
   assert.deepEqual(sections.map((item) => item.name), [
     'section.wake', 'section.batch', 'section.presence', 'section.budget',
-    'section.spin', 'section.pacing', 'section.steer', 'section.delivery', 'section.turn',
+    'section.spin.idle', 'section.spin.proactive', 'section.spin.dynamic', 'section.pacing', 'section.steer', 'section.delivery', 'section.turn', 'section.messageInjection',
   ]);
   for (const section of sections) assert.equal(section.card, true, '每组是一张卡');
   assert.equal(spec.some((item) => String(item.name ?? '').startsWith('trigger.')), false, '触发面不在调度页');
@@ -233,7 +243,7 @@ test('调度页字段声明：九组卡片（触发面搬去行为页）、字�
   assert.equal(byName.get('presence.runMs.min').unit, '毫秒');
   assert.equal(byName.get('presence.runMs.min').presetValue, 1800000);
   assert.equal(byName.get('batch.quietMs').value, 2500);
-  assert.equal(byName.get('batch.quietMs').presetValue, 4000);
+  assert.equal(byName.get('batch.quietMs').presetValue, 8000);
   assert.equal(byName.get('batch.quietMs').changed, true);
   assert.equal(byName.get('batch.maxWaitMs').changed, false);
   // 枚举 / 开关 / 数组各有各的控件。
@@ -251,8 +261,8 @@ test('调度页字段声明：九组卡片（触发面搬去行为页）、字�
     }
   }
   assert.equal(byName.get('wake.infinite').type, 'switch');
-  assert.equal(byName.get('spin.afterMs').type, 'number');
-  assert.equal(byName.get('budget.sendPerMinute').label, '每分钟最多发几条');
+  assert.equal(byName.get('spin.proactive.afterMs').type, 'number');
+  assert.equal(byName.get('budget.sendPerMinute').label, '账号每分钟减速阈值');
   // 每个字段都有可读标签，页面不解析路径。
   for (const field of spec.filter((item) => item.name && item.type !== 'section')) {
     assert.equal(typeof field.label, 'string');
@@ -270,7 +280,6 @@ test('行为页的触发面：按平台能力与事件门控，值仍是调度�
   assert.ok(names.includes('delivery.allowQuote'));
   assert.ok(names.includes('delivery.noQuoteInPrivate'));
   assert.equal(full.filter((item) => item.type === 'section').map((item) => item.name).join(','), 'section.trigger,section.quote');
-  assert.equal(full.find((item) => item.name === 'trigger.mode').type, 'select');
 
   // 没声明 at：那一格不出现（不是显示成「关」）。
   const noAt = behaviorSchedulingSpecs(config, { preset: 'social-v2', capabilities: ['quote'], events: ['poke'] });

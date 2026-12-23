@@ -172,8 +172,7 @@ const KNOWN_ROOT_PLATFORM_MODULES = new Set([
   // 目录不变式里不该再出现 Agent 连接层：它现在住在 src/agent-side/adapters/ 下。
   // 控制台「选模型」的业务规则（提供方 / 模型 / 思考强度联动）。
   'src/dsh-model.js',
-  // **外部契约**：仓库外独立工具直接引用这个路径（见 scripts/test-snowluma-conn.mjs），
-  // 改名会打断 voice-tool/ 等外部调用方。
+  // 连接信息发现模块的路径供独立工具使用。
   'src/snowluma-conn.js',
 ]);
 
@@ -235,13 +234,13 @@ test('共享核心不含平台专属实现（动作组与 MCP 入口都只消费
 });
 
 test('主程序不直接 import 具体平台适配器', () => {
-  for (const rel of ['src/bridge.js', 'src/self-test.js', 'src/bridge-extensions.js']) {
+  for (const rel of ['src/bridge-runtime.js', 'src/self-test.js', 'src/bridge-extensions.js']) {
     const code = fs.readFileSync(path.join(ROOT, rel), 'utf8');
     assert.ok(!/from '\.\/(?:dsh-client|platform\/onebot|platform\/prompt|lib\/qq-backend-label|lib\/dsh-)/.test(code),
       `${rel} 仍引用已搬迁的路径`);
   }
   // 主程序必须经门面（user-platform.mjs / agent-side/runtime.mjs）。
-  for (const rel of ['src/bridge.js', 'src/self-test.js']) {
+  for (const rel of ['src/bridge-runtime.js', 'src/self-test.js']) {
     const code = fs.readFileSync(path.join(ROOT, rel), 'utf8');
     assert.ok(!/from '\.\/(?:user|agent)-side\/adapters\//.test(code),
       `${rel} 必须经门面（user-platform.mjs / agent-side/runtime.mjs），不得直连 adapters/`);

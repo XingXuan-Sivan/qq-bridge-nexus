@@ -17,13 +17,13 @@ import { CONFIG_FIELDS } from './fields.js';
 import { loadPlatforms, registryMeta } from '../../js/registry.js';
 import { init as initAccessPage, loadSecurity, securitySection, tokenSection } from './access-section.js';
 import { globalAccessSection, mountGlobalAccess, refreshGlobalAccess, saveGlobalAccess } from '../sessions/page.js';
-import { initVoiceSection } from './voice-section.js';
-import { initMessageInjectSection, loadMessageInject, messageInjectSection } from './inject-section.js';
 import { initMediaSection, loadMedia, mediaSection } from './media-section.js';
 import { mountCompact, compactSection } from './compact.js';
 import { cardHtml } from '../../components/card/card.js';
+import { bindUpdateCard } from '../../js/release.js';
 import { mountAgentModel } from '../../components/agent-model/agent-model.js';
 import { mountPricingPanel } from '../../components/pricing-panel/pricing-panel.js';
+import { builtinIconHtml } from '../../components/icon/icon.js';
 
 const $ = (id) => document.getElementById(id);
 const requestStatusRefresh = () => document.dispatchEvent(new Event('console:refresh-status'));
@@ -35,7 +35,7 @@ let pricingPanel = null;
 // 丢弃未保存的修改后，必须把控件恢复成服务端的值——只重置基线的话，用户切回来仍会看到刚才丢弃的编辑。
 // 重读完成后 saveBar.adoptIfPristine() 会用服务端值重拍基线（reset() 已清掉 touched 标记）。
 async function reloadConfigSections() {
-  await Promise.allSettled([loadSecurity(), loadRoleDefault(), loadPersonaSettings(), loadAgentSection(), loadPermission(), loadMessageInject(), loadMedia(), refreshGlobalAccess()]);
+  await Promise.allSettled([loadSecurity(), loadRoleDefault(), loadPersonaSettings(), loadAgentSection(), loadPermission(), loadMedia(), refreshGlobalAccess()]);
   compactPanel?.load();
   void pricingPanel?.load();
   requestStatusRefresh();
@@ -80,10 +80,13 @@ async function loadPermission() {
 const permissionSection = {
   id: 'permission',
   label: '权限条目',
-  read: () => ({
-    default: document.getElementById('permissionDefault')?.value || '',
-    panic: document.getElementById('permissionPanic')?.value || '',
-  }),
+  read: () => {
+    const value = { default: document.getElementById('permissionDefault')?.value || '' };
+    const panic = document.getElementById('permissionPanic')?.value || '';
+    // 留空表示「不指定」：不把空串写进提交体，免得把未选的条目当成一次修改。
+    if (panic) value.panic = panic;
+    return value;
+  },
   save: async (value) => {
     const r = await api('/api/config/permission', 'POST', value);
     if (r.ok === false) return { ok: false, message: r.error || '保存失败' };
@@ -98,7 +101,7 @@ const permissionSection = {
 const personaSettingsSection = {
   id: 'personaSettings',
   label: '人格提示词',
-  // 注入上限已经归「注入块」页管（core-persona 块），这里只剩「保存人格卡后怎么生效」。
+  // 注入上限已经归「提示词结构」页管（`persona.card` 节点），这里只剩「保存人格卡后怎么生效」。
   read: () => ({
     saveApply: document.querySelector('input[name="personaSaveApply"]:checked')?.value || 'nextWake',
   }),
@@ -129,7 +132,7 @@ let silenceDraft = [];
 
 // 时段行的三个小图标/开关片段：时间用项目自带的时间组件（文本框 + 时钟按钮 + 隐藏原生输入），
 // 启用与「跳过法定节假日」都用 role=switch（点击委托由 init() 里对 #section-overview 的 bindSwitches 负责）。
-const SILENCE_TRASH = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4.6h10M6.3 4.6V3.1h3.4v1.5M4.9 4.6l.6 8.3h5l.6-8.3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const SILENCE_TRASH = builtinIconHtml('trash');
 
 function silenceSwitch(field, silKey, on, onLabel, offLabel) {
   return `<button type="button" class="field-switch" role="switch" data-field="${field}" data-sil="${silKey}"`
@@ -278,7 +281,7 @@ async function refreshSilence() {
 
 // ── 发言上限已归平台调度段（平台详情 › 调度机制 › 预算），这里只留只读的拦截计数 ──
 
-// ── 人格卡保存后的生效方式（注入上限已移到「注入块」页的 core-persona 块）──────
+// ── 人格卡保存后的生效方式（注入上限已移到「提示词结构」页的 `persona.card` 节点）──────
 async function loadPersonaSettings() {
   const r = await api('/api/roles/limit');
   const apply = r?.persona?.saveApply === 'immediate' ? 'immediate' : 'nextWake';
@@ -291,31 +294,12 @@ async function loadPersonaSettings() {
 async function loadRoleDefault() {
   const select = $('roleDefaultSelect');
   if (!select) return;
-  const [cfg, catalog] = await Promise.all([
-    api('/api/config/role-default'),
-    api('/api/personas').catch(() => null),
-  ]);
-  const current = cfg?.value ?? '';
-  const items = Array.isArray(catalog?.items) ? catalog.items : [];
-  // 统一目录里本地卡的 uid 是 local:<名字>，写回 role.default 只写名字；
-  // 外部卡写 provider:id，注入时读缓存。这样默认人格可以直接选外部卡。
-  const valueOf = (item) => (item.source === 'local' ? item.id : item.uid);
-  const locals = items.filter((item) => item.source === 'local');
-  const providers = items.filter((item) => item.source !== 'local');
-  const options = locals.length
-    ? locals.map((item) => ({ value: valueOf(item), label: item.name }))
-    : (cfg?.options ?? []).map((name) => ({ value: name, label: name }));
-  const externals = providers.length
-    ? providers.map((item) => ({ value: valueOf(item), label: `${item.name}（外部 · ${item.provider}）` }))
-    : (cfg?.external ?? []).map((name) => ({ value: name, label: `${name}（外部）` }));
+  const cfg = await api('/api/config/role-default');
+  const current = cfg.value ?? '';
+  const options = cfg.options ?? [];
   select.innerHTML = '<option value="">不挂人格卡</option>'
-    + options.map((item) => `<option value="${esc(item.value)}">${esc(item.label)}</option>`).join('')
-    + (externals.length
-      ? '<optgroup label="外部人格">'
-        + externals.map((item) => `<option value="${esc(item.value)}">${esc(item.label)}</option>`).join('')
-        + '</optgroup>'
-      : '');
-  if (current && ![...options, ...externals].some((item) => item.value === current)) {
+    + options.map((name) => `<option value="${esc(name)}">${esc(name)}</option>`).join('');
+  if (current && !options.includes(current)) {
     select.insertAdjacentHTML('beforeend', `<option value="${esc(current)}">${esc(current)}</option>`);
   }
   select.value = current;
@@ -327,10 +311,7 @@ const roleDefaultSection = {
   read: () => ({ value: $('roleDefaultSelect')?.value ?? '' }),
   save: async (value) => {
     const next = String(value?.value ?? '').trim();
-    // 外部卡走统一目录接口（带 provider:id），本地卡仍走原来的 role-default。
-    const r = next.includes(':')
-      ? await api('/api/personas/default', 'POST', { uid: next })
-      : await api('/api/config/role-default', 'POST', { value: next });
+    const r = await api('/api/config/role-default', 'POST', { value: next });
     if (!r?.ok) return { ok: false, message: r?.error || '保存失败' };
     await loadRoleDefault();
     return { ok: true, message: r.message || '已保存，下一条消息生效' };
@@ -499,7 +480,7 @@ async function saveAgent() {
     setMsg('agentMsg', restart
       ? `已把默认 Agent 平台改为 ${label}，重启桥接后生效${modelNote}`
       : `已保存${modelNote}`);
-    if (restart) showConsoleToast(`已设为默认 Agent 平台 ${label}，重启桥接后生效`);
+    if (restart) showConsoleToast(`已设为默认 Agent 平台 ${label}，重启桥接后生效`, 'success');
   } catch (error) {
     // 失败保留用户选的那个值（他要的就是这个），只把原因写出来。
     setMsg('agentMsg', `保存失败：${error?.message ?? error}`, 'err');
@@ -508,12 +489,12 @@ async function saveAgent() {
   }
 }
 
-// 五个水平分区：标签条由 components/tabs 生成，面板在 page.html 里用 [data-config-panel] 声明。
+// 水平分区：标签条由 components/tabs 生成，面板在 page.html 里用 [data-config-panel] 声明。
 const CONFIG_TABS = [
   { id: 'runtime', label: '行为与模型' },
   { id: 'access', label: '准入' },
   { id: 'security', label: '安全' },
-  { id: 'voice', label: '扩展功能' },
+  { id: 'media', label: '媒体处理' },
 ];
 const CONFIG_TAB_KEY = 'qq-console:tab:config';
 let configTabs = null;
@@ -555,14 +536,6 @@ const CONFIG_CARDS = {
         + '<div data-overview-fields="personaSettings"></div>',
     },
     {
-      id: 'section-sendlimit',
-      title: '发言上限',
-      note: '按平台设置',
-      description: '账号级上限已经归到平台详情 ›「调度机制」页的「预算」里：每个平台一套，填 0 表示不限。'
-        + '这里只显示最近 24 小时有没有被拦。',
-      body: '<div class="meta" id="sendLimitHits">最近 24 小时没有被拦过</div>',
-    },
-    {
       id: 'section-compact-config',
       title: '上下文压缩',
       note: '保存后下一轮结束时生效',
@@ -572,10 +545,15 @@ const CONFIG_CARDS = {
       id: 'section-pricing',
       title: '价目表',
       note: '内置官方价 → 平台申报 → 本机覆盖',
-      description: '跟随全局配置里的默认模型：模型换了价目表就跟着换，不在这里选平台或模型。'
-        + '表里是空闲时段单价；高峰时段、星期与倍数按行走「操作 › 编辑高峰」改，'
-        + '写进本机覆盖层，不动平台申报。',
       body: '<div data-config-pricing></div>',
+    },
+    {
+      id: 'section-update',
+      title: '版本与更新',
+      description: '更新前可查看变更，更新后需重启桥接。',
+      body: '<div class="meta" id="systemUpdateMsg" role="status">尚未检查</div>'
+        + '<div class="row u-mt-10"><button class="btn" type="button" id="systemUpdateCheck">检查更新</button>'
+        + '<button class="btn primary" type="button" id="systemUpdateApply">更新</button></div>',
     },
   ],
   configSecurityCards: [
@@ -639,7 +617,7 @@ export function init() {
   renderCards();
   // 再把字段规格渲染成 DOM，后面所有 $(id) 才取得到节点。
   renderOverviewFieldGroups();
-  // 五个水平分区：标签条由 components/tabs 生成，切到哪一段记在 localStorage 里。
+  // 水平分区：标签条由 components/tabs 生成，切到哪一段记在 localStorage 里。
   const tabsHost = document.getElementById('configTabs');
   if (tabsHost) {
     tabsHost.innerHTML = tabsHtml({ attr: 'data-config-section', label: '全局配置分区', items: CONFIG_TABS });
@@ -672,7 +650,7 @@ export function init() {
   // 页面级保存：安全、全局准入、默认人格、发言上限、令牌。令牌放最后——它换的是后续请求的凭据。
   saveBar = createSaveDock({
     page: 'config',
-    sections: [securitySection, globalAccessSection, roleDefaultSection, personaSettingsSection, compactSection, permissionSection, messageInjectSection, mediaSection, tokenSection],
+    sections: [securitySection, globalAccessSection, roleDefaultSection, personaSettingsSection, compactSection, permissionSection, mediaSection, tokenSection],
     actions: [{
       id: 'discard',
       label: '撤销未保存的修改',
@@ -697,9 +675,7 @@ export function init() {
     });
     return false;
   });
-  // 准入：复用会话页的全局名单组件（上面已挂载）；拓展功能：语音库调试 + 消息注入
-  initVoiceSection();
-  initMessageInjectSection();
+  // 准入：复用会话页的全局名单组件（上面已挂载）
   initMediaSection();
   // 上下文压缩：从运行总览搬来，跟运行与模型放同一分区。
   compactPanel = mountCompact(document.querySelector('[data-config-compact]'));
@@ -809,6 +785,7 @@ export function init() {
   }, 0);
   onPageRefresh('config', refreshOverviewPage);
   refreshOverviewPage();
+  bindUpdateCard();
 
   // 静默状态每分钟对一次表；只在本页可见时发请求（与 sessions 页的约定一致）。
   setInterval(() => { if (getCurrentPage() === 'config') refreshSilence(); }, 60_000);

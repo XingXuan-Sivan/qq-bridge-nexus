@@ -22,9 +22,10 @@ const UNKNOWN_PERMISSION_HINT = '这一档能做什么由执行体按它的沙�
  * @param {string} [input.description]  执行体给这个条目写的说明（空 = 用通用说法）
  * @param {string} [input.delivery]     送达方式（`tool` 工具发送 / `forward` 自动转发 / 空 = 管理员通道）
  * @param {boolean} [input.agentDefault] 是否跑执行体默认预设（直通）
+ * @param {boolean} [input.canSend] 本回合是否有发送动作
  * @returns {string} 段落正文；没有任何内容时返回空串（注册表会跳过空块）
  */
-export function buildSafetyPrompt({ permission = '', description = '', delivery = '', agentDefault = false } = {}) {
+export function buildSafetyPrompt({ permission = '', description = '', delivery = '', agentDefault = false, canSend = true } = {}) {
   const name = String(permission ?? '').trim();
   const detail = String(description ?? '').trim();
   const rows = [safetyBoundaryHeading()];
@@ -36,6 +37,6 @@ export function buildSafetyPrompt({ permission = '', description = '', delivery 
   if (agentDefault) {
     rows.push('- 这次跑的是执行体自己的默认预设：工具协议与说话方式以执行体原本的约定为准，本条只补充桥接这边的边界。');
   }
-  const deliveryText = deliveryNotice(delivery);
+  const deliveryText = deliveryNotice(delivery, canSend);
   return [rows.join('\n'), deliveryText].filter(Boolean).join('\n\n');
 }

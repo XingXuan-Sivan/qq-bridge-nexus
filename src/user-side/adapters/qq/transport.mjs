@@ -72,12 +72,18 @@ export async function sendOneBotAction({ address, segments, opts = {} }) {
     body: JSON.stringify(params),
     signal: AbortSignal.timeout(timeoutMs),
   });
-  const body = await res.json().catch(() => ({}));
+  const body = (await res.json().catch(() => null)) ?? {};
   if (!res.ok || body.status !== 'ok' || body.retcode !== 0) {
     // 426 几乎只有一个原因：httpUrl 指到了 WebSocket 端口。这条提示原先在四处各写一遍，
     // 措辞还不一样；现在统一到一处，排障时只有一种说法。
     const hint = res.status === 426 ? '（HTTP 426：httpUrl 可能指向了 WebSocket 端口，请检查 config.json 里当前平台的 transport.httpUrl 是否为 OneBot HTTP API 地址）' : '';
-    throw new Error(`OneBot ${action} 失败: ${body.wording || body.retcode || res.status}${hint}`);
+    const error = new Error(`OneBot ${action} 失败: ${body.wording || body.retcode || res.status}${hint}`);
+    // 代理错误、空响应与异步受理都无法证明未送达。只有 OneBot 明确拒绝才允许续发。
+    // 兼容入口以 1504 表示上游结果未知，1500 也可能是传输层异常。
+    const rejected = body?.status === 'failed' && Number.isInteger(body.retcode) &&
+      ![0, 1500, 1504].includes(body.retcode) && body.outcome !== 'unknown';
+    error.code = rejected ? 'outbound_failed' : 'outbound_unknown';
+    throw error;
   }
   const messageId = body.data?.message_id ?? null;
   return { messageId: messageId === null ? null : String(messageId), raw: body.data ?? null };

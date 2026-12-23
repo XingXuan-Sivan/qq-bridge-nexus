@@ -7,6 +7,10 @@
   gap: 16px;
 }
 
+.form > .settings-group {
+  margin-top: 0;
+}
+
 /* 分块：用 fieldset 语义，视觉上是浅卡片 */
 .form-section {
   margin: 0;

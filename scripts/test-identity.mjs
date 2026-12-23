@@ -11,8 +11,8 @@ import { compactModelMessage } from '../src/model-view.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const RUNTIME = path.join(ROOT, 'state', 'session-runtime.json');
-const GROUP_KEY = 'qq:group:1134778904';
-const GROUP_OWNER_ID = '3311955545';
+const GROUP_KEY = 'qq:group:1000000012';
+const GROUP_OWNER_ID = '1000000013';
 
 test('whoOf：自己优先于任何角色，其余按 botRole 落档', () => {
   assert.deepEqual(WHO_VALUES, ['self', 'owner', 'admin', 'member', 'system']);
@@ -66,9 +66,18 @@ test('模型视图：原始身份字段被删掉，只留投影结论', () => {
   assert.equal(compact.groupRank, 'group-owner');
 });
 
-test('真实群消息回放：群主的 groupRole 不等于 botRole', { skip: !fs.existsSync(RUNTIME) }, () => {
-  const data = JSON.parse(fs.readFileSync(RUNTIME, 'utf8'));
-  const messages = data?.conversations?.[GROUP_KEY]?.recentMessages ?? [];
+// 回放依赖本机运行时状态：没有该群的消息就没有可回放的样本，跳过而不是判失败。
+const runtimeMessages = (() => {
+  try {
+    const data = JSON.parse(fs.readFileSync(RUNTIME, 'utf8'));
+    return data?.conversations?.[GROUP_KEY]?.recentMessages ?? [];
+  } catch {
+    return [];
+  }
+})();
+
+test('真实群消息回放：群主的 groupRole 不等于 botRole', { skip: runtimeMessages.length === 0 ? '本机没有该群的运行时消息，跳过回放' : false }, () => {
+  const messages = runtimeMessages;
   assert.ok(messages.length > 0, '运行时状态里应有该群的最近消息');
   const owners = messages.filter((m) => String(m.groupRole ?? '') === 'owner');
   assert.ok(owners.length > 0, '该群应留有群主发言');

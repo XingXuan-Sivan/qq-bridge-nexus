@@ -170,10 +170,10 @@ async function changeConsoleToken(generate) {
     setMsg(msg, '❌ ' + (r.error || '修改失败'), 'err');
     return;
   }
-  // 保存到 localStorage，当前页面继续使用新令牌
-  localStorage.setItem('consoleToken', r.token);
+  // 令牌一换，服务端 cookie 里那份就作废了：当前页的后续请求会 401 回门页。
+  // 所以先把新令牌显示出来让人复制，不再假装「当前页面已自动使用」。
   input.value = r.token;
-  setMsg(msg, r.generated ? '已生成随机令牌，当前页面已自动使用。可点击显示后复制。' : '已保存新令牌', 'ok');
+  setMsg(msg, `${r.generated ? '已生成随机令牌' : '已保存新令牌'}：${r.token}。当前登录已失效，请复制后用新令牌重新登录。`, 'ok');
 }
 
 // ── 页面级保存分区 ────────────────────────────────────────────────────────
@@ -200,10 +200,9 @@ export const tokenSection = {
     if (token && token.length < 16) return { ok: false, message: '令牌至少需要 16 位' };
     const r = await api('/api/console/token', 'POST', { token });
     if (!r.ok) return { ok: false, message: r.error || '修改失败' };
-    localStorage.setItem('consoleToken', r.token);
     $('consoleTokenInput').value = r.token;
-    setMsg($('consoleTokenMsg'), r.generated ? '已生成随机令牌，当前页面已自动使用' : '已保存新令牌，当前页面已自动使用', 'ok');
-    return { ok: true, message: r.generated ? '已生成随机令牌，当前页已切换' : '已保存，当前页已切换' };
+    setMsg($('consoleTokenMsg'), `${r.generated ? '已生成随机令牌' : '已保存新令牌'}：${r.token}。当前登录已失效，请复制后用新令牌重新登录。`, 'ok');
+    return { ok: true, message: r.generated ? '已生成随机令牌，需用新令牌重新登录' : '已保存，需用新令牌重新登录' };
   },
 };
 

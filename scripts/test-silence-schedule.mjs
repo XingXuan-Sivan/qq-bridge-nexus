@@ -140,14 +140,14 @@ test('② 桥接：静默时不唤醒、消息照记、私聊不受影响、定�
     const run = h.scheduler.createTask({ name: 'AI 例外', kind: 'ai', instruction: '提醒交周报', schedule: { type: 'daily', times: ['10:00'] }, targets: ['qq:group:456'], runDuringSilence: true }, { source: 'console' });
     const text = h.scheduler.createTask({ name: '文字', kind: 'text', text: '记得喝水', schedule: { type: 'daily', times: ['11:00'] }, targets: ['qq:group:456'] }, { source: 'console' });
     for (const t of [skip, run, text]) h.scheduler.getTask(t.id).nextRunAt = Date.now() - 1000;
-    const sent0 = h.calls.sent.length;
+    const sent0 = h.calls.outbound.length;
     await h.scheduler.tick();
     for (let i = 0; i < 50 && h.calls.prompts.length === prompts0; i += 1) await settle();
     const hist = h.scheduler.snapshot().history;
     assert.match(hist.find((x) => x.taskId === skip.id)?.reason ?? '', /定时静默中（测试段/, '叫 AI 来说的任务被跳过');
     assert.equal(hist.find((x) => x.taskId === run.id)?.status, 'sent', '设了照常执行的放行');
     assert.ok(h.calls.prompts.slice(prompts0).some((p) => p.content.some((c) => /提醒交周报/.test(c.text ?? ''))), '照常执行的唤醒了 AI');
-    assert.ok(h.calls.sent.slice(sent0).some((x) => String(x.text) === '记得喝水'), '固定文字照发');
+    assert.ok(h.calls.outbound.slice(sent0).some((x) => String(x.text) === '记得喝水'), '固定文字照发');
     const pv = await req(port, '/api/scheduler/preview', 'POST', {}, { schedule: { type: 'interval', everyMinutes: 30, window: ['00:00', '23:30'] }, kind: 'ai', targets: ['qq:group:456'], count: 5 });
     assert.ok(pv.json.next.some((x) => x.silenced === '测试段'), '预览标出落在静默里的那几次');
 

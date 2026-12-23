@@ -1,20 +1,20 @@
 # 会话子系统（模型 / 准入 / 迁移 / 分阶段计划）
 
-状态：**P0–P5 全部已实现；0.4.2 起为准入与行为的新模型**（会话档案目录、范围/许可/节奏三层准入、行为覆盖对象、三条轴、Agent 平台与权限条目、绑定工作区）。会话档案直接持有 `behavior`（会话覆盖对象）/ `agentPreset` / `permission` 三条轴与 `workspace`（绑定的工作区）；行为预设层（档案列表、克隆、`usedBy`、备份目录、平台级 `defaultBehavior`）已整层删除，平台条目只剩 `enabled` / `transport` / `options`，权限值是执行体权限目录里的条目名。准入口径以 [ADMISSION_MODEL.md](./SESSION_ADMISSION.md) 为准。P0 的 DSH 健康度/重建入口先落在会话表；P1 详情做成宽弹窗而非独立子页（见 D13/D14），档案 schema 并入 `src/session/directory.mjs`（见 D15）；方案 B（AI 跨会话工具）列入后续计划（D17）。
+状态：**P0–P5 全部已实现；0.4.2 起为准入与行为的新模型**（会话档案目录、范围/发言/节奏三层准入、行为覆盖对象、三条轴、Agent 平台与权限条目、绑定工作区）。会话档案直接持有 `behavior`（会话覆盖对象）/ `agentPreset` / `permission` 三条轴与 `workspace`（绑定的工作区）；行为预设层（档案列表、克隆、`usedBy`、备份目录、平台级 `defaultBehavior`）已整层删除，平台条目只剩 `enabled` / `transport` / `options`，权限值是执行体权限目录里的条目名。准入口径以 [ADMISSION_MODEL.md](./SESSION_ADMISSION.md) 为准。P0 的 DSH 健康度/重建入口先落在会话表；P1 详情做成宽弹窗而非独立子页（见 D13/D14），档案 schema 并入 `src/session/directory.mjs`（见 D15）；方案 B（AI 跨会话工具）列入后续计划（D17）。
 关系：替代 `PARITY.md` D-3 的「会话页 = 列表 + 改标题 + 清理」范围；把「全局唯一运行模式」改成「每个会话自己覆盖行为、注入预设与权限条目」。差异见 `PLAN_DEVIATIONS.md` D7–D15。
 
 涉及：`state/sessions/` 档案目录、`src/session/`、`src/bridge.js` 的会话/准入/DSH 生命周期、控制台「会话与审批」页、人格页里按会话的入口、管理员模型。
 
 ## 1. 目标与不变量
 
-目标：把原先散在 `state/sessions.json`、`state/current-role.json`、`state/initial-prompts.json`、`state/social-v2.json`、`config.json` 五处的「按会话配置」收成**一个会话档案目录**；把「谁能触发 bot」拆成范围（两份名单）、许可（一次一签）与节奏（能不能现在说）三层；让 DSH 会话成为可丢弃、可自愈的执行实例；把单管理员扩展成 owner + 管理员两级。
+目标：把原先散在 `state/sessions.json`、`state/current-role.json`、`state/initial-prompts.json`、`state/social-v2.json`、`config.json` 五处的「按会话配置」收成**一个会话档案目录**；把「谁能触发 bot」拆成范围（两份名单）、发言依据与节奏（能不能现在说）三层；让 DSH 会话成为可丢弃、可自愈的执行实例；把单管理员扩展成 owner + 管理员两级。
 
 不变量（实现时不许破）：
 
 1. **覆盖不污染全局**：会话级配置只在该会话生效，任何读取失败都回落平台 `platform.yml` 与内核默认，绝不把会话值写回平台配置。
-2. **会话标识只有一个文法**：`<平台>[@<账号>]:<类型>:<id>`，平台不可省略；`src/session/key.mjs` 的 `parseKey()` 是唯一解析入口，平台或类型未登记时返回 `null`；启动期必须调用 `configureKeys({ platform, account, types })` 完成登记。旧写法 `group:123` / `private:456` 一律非法。
+2. **会话标识只有一个文法**：`<平台>[@<账号>]:<类型>:<id>`，平台不可省略；`src/session/key.mjs` 的 `parseKey()` 是唯一解析入口，平台或类型未登记时返回 `null`；启动期必须调用 `configureKeys({ platform, account, types, platforms?, namespaces? })` 完成登记。`platforms` 是其它真实平台的类型表，`namespaces` 是非地址命名空间（如插件 Agent 会话的 `plugin`）——命名空间只参与解析/组装，不参与「多平台要不要地址上下文」的判定。旧写法 `group:123` / `private:456` 一律非法。
 3. **范围只看名单**：一个会话归不归桥接管，只由 `state/sessions/defaults.json` 的被动/主动两份名单决定，每根轴只有 `allow`（白名单：默认拒绝、名单内允许）与 `deny`（黑名单：默认允许、名单内拒绝）两态；owner 私聊在范围层永久豁免。会话档案里不再有准入字段。
-4. **发言要许可**：回合开始前由 `src/session/admission.mjs` 的 `openTurn()` 唯一签发，出站由 `checkSend()` 唯一校验；唤醒原因不参与判定——它描述「谁触发了这次思考」，不回答「该不该冒泡」。
+4. **发送按会话校验**。唤醒与投递独立，口径见 [唤醒、会话发言与投递回执](./SESSION_ADMISSION.md)。
 5. **节奏只降不升**：`src/session/pace.mjs` 的 `paceVerdict()` 只会把 `speak` 降成 `hold`，永远不会把拒绝变成允许，也不读名单。
 6. **DSH 实例可丢弃**：任何 RPC 返回 `session/not-found` 只允许「退役 → 重建 → 重试一次」；不允许无限重建，也不允许静默不回复。
 7. **迁移一次、无旧读**：成功后删除旧文件与旧键，正式版本没有兼容读分支、没有 `.bak`、没有双写。
@@ -24,7 +24,7 @@
 
 | 决策 | 结论 |
 | --- | --- |
-| 准入分层 | 范围（被动/主动两份名单，各一条全局名单、模式二选一）、许可（`openTurn` 签发 / `checkSend` 校验）、节奏（`paceVerdict` 只降不升） |
+| 准入分层 | 范围、唤醒与发送判定、节奏 |
 | 迁移默认 | 完全保持现状：按旧默认选模式（旧默认 deny → 白名单，旧默认 allow → 黑名单），再把升级当次实际允许/拒绝的会话写成名单；不保留每会话三态 |
 | 行为 | 会话覆盖（档案里的 `behavior` 对象）→ 平台 `platform.yml` 的 `behavior` 段 → 内核 `DEFAULT_BEHAVIOR`；不再有行为档案与「运行模式」 |
 | 覆盖范围 | P1：显示名、准入（只读全局名单成员关系）、人格、提示词、唤醒、记忆清空、DSH 状态；P2：行为覆盖与模型；P4：三条轴落位（`agentPreset` / `behavior` / `permission` 与 `workspace`）；P5：Agent 平台与权限条目（条目名透传、回读与漂移重钉） |
@@ -42,7 +42,7 @@
 | 绑定（binding） | 会话 → Agent 平台的会话引用 `{ instance, sessionId }` + 建会话时的策略指纹；运行态，不是配置 |
 | 行为（behavior） | 「怎么说话、什么时候说」的取值集合：唤醒开关、节奏参数、投递方式、语感提示词。解析链：会话覆盖 → 平台 `platform.yml` 的 `behavior` 段 → 内核 `DEFAULT_BEHAVIOR` |
 | 范围（scope） | 这个会话归不归桥接管，由被动/主动两份名单决定；不是「能不能说话」 |
-| 许可（grant） | 一轮一张：`openTurn()` 在回合前签发，`checkSend()` 在出站时校验；只活在内存里 |
+| 会话发言 | 核对目标、身份、主动范围或真实回复依据 |
 | 节奏（pace） | 这一轮现在合不合适开口（冷却、在场窗口、选择性沉默、冷场）；只能把 `speak` 降成 `hold` |
 | 被动 | 入站消息触发的回复（被 @、私聊、群内按策略参与） |
 | 主动 | bot 自己发起：主动发言、定时任务、AI 向其它会话发送、主动唤醒 |
@@ -154,17 +154,17 @@ state/sessions/
 - 删除档案的顺序：停该会话工作 → 归档/解绑 DSH 会话 → 从内存移除 → 删文件；删文件失败则回滚内存并报错，不留下「内存没有、磁盘还有」的假删除。
 - 不生成 `.bak`；迁移期也不生成（见 §9）。
 
-## 4. 准入模型：范围 / 许可 / 节奏
+## 4. 准入模型：范围 / 发言 / 节奏
 
 一个回合能不能开口、能不能发出去，分三层，各回答一个问题：
 
 | 层 | 回答的问题 | 实现 | 状态落在哪 |
 | --- | --- | --- | --- |
 | 范围 | 这个会话归不归桥接管 | `src/session/access.mjs` 的 `resolveAccess()`，读 `defaults.passive/proactive` | `state/sessions/defaults.json` |
-| 许可 | 这一轮允不允许发言 | `src/session/admission.mjs` 的 `openTurn()` 签发、`checkSend()` 校验 | 只在内存，一轮一张 |
+| 发言 | 这条消息能否投递 | `speakingAccess` 与逐步复核 | 已受理的异步计划落盘 |
 | 节奏 | 现在合不合适说 | `src/session/pace.mjs` 的 `paceVerdict()` | `state/session-runtime.json` 的 `pace` 段 |
 
-顺序固定：范围 → 许可 → 节奏。节奏只会把 `speak` 降成 `hold`，永远不会把拒绝变成允许；名单与操作者通道属于范围/许可层，节奏不读它们。
+唤醒和发送分别校验。节奏只能延后已允许的动作。
 
 ### 4.1 范围：两根轴与两份名单
 
@@ -186,44 +186,17 @@ resolve(axis, key):
 
 - 判定只依赖 `(axis, key, defaults)`；不读会话档案、不读行为。
 - 名单条目只接受完整 key（`<平台>[@<账号>]:<类型>:<id>`）。旧写法 `group:123` / `private:123` 解析为 `null`，保存直接拒绝。
-- 切换模式会翻转所有会话的生效结果，控制台必须显示影响数并二次确认；名单增删不需要二次确认，但会作废在途许可（见 4.3）。
+- 名单变更使已排队的旧请求失效。
 
-### 4.3 许可：回合前签发，出站时校验
+### 4.3 发言与回合
 
-`openTurn()` 是唯一签发点，判定顺序不可调换（先命中先返回）：
-
-| 顺序 | 条件 | 结果 |
-| --- | --- | --- |
-| 1 | key 解析不出来 | 拒绝 `denied_invalid_key` |
-| 2 | `blocked`：直通会话（不挂桥接预设）且不是 owner/管理员私聊 | 拒绝 `denied_behavior` |
-| 3 | `silent`：全局手动静默 | 拒绝 `denied_silent` |
-| 4 | 操作者通道（控制台发送、定时任务、owner 中继） | 放行，轴 `operator`，不带依据 |
-| 5 | 被动与主动两份名单都不允许 | 拒绝 `denied_both` |
-| 6 | 主动名单允许 | 放行，轴 `active` |
-| 7 | 未回应区间里有直接依据（见 4.4） | 放行，轴 `directed`，记下最早一条依据 |
-| 8 | 其余（只有被动放行、但没人在找它） | 拒绝 `denied_directed` |
-
-`checkSend()` 是唯一校验点，按序判定：
-
-| 顺序 | 条件 | 结果 |
-| --- | --- | --- |
-| 1 | 没有许可 | 拒绝 `no_grant` |
-| 2 | 显式给了目标会话，但解析不出 | 拒绝 `denied_invalid_key` |
-| 3 | 许可的 generation 已过期（名单改过）或不是当前那一张 | 拒绝 `superseded` |
-| 4 | 回合已开始但超过 30 分钟，或回合未开始且超过 TTL（20 分钟） | 拒绝 `expired` |
-| 5 | 目标会话与许可上的 key 不一致 | 拒绝 `denied_target` |
-
-约定：
-
-- 许可只活在内存里：一轮一张，回合结束（`releaseTurn`，留 5 秒收尾窗口）或投递未开始就失败即作废；名单一改就 `bumpGeneration()` 整批作废，本轮剩下的出站一律拒绝，不中途换判据。
-- 许可上的 key 与出站目标必须一致：一轮只能发回触发它的那个会话，跨会话发送必须走目标会话自己的操作者通道。
-- 唤醒原因（`reason`）不参与任何判定。它描述「谁触发了这次思考」，不回答「该不该冒泡」；把原因当准入依据，结果是每加一条唤醒路径就要重新登记一次，漏一次就复发。
+`openTurn` 判断唤醒，`speakingAccess` 判断发言。会话身份在回合结束后继续有效。异步发送逐步记录回执，详见 [准入与投递](./SESSION_ADMISSION.md)。
 
 ### 4.4 直接依据
 
 只有入站时标注过的四类算「有人直接找过它、还没回应」：`private`（私聊）、`at`（群里 @ 自己）、`quote`（引用自己）、`keyword`（命中关键词）。标注在入站时做一次（`classifyDirect()`），判定只读标注，不再重新解释消息内容。
 
-依据有效期 30 分钟：太早的入站不再作为开口理由。
+唤醒看最近 30 分钟的未读指向。补充回复也可以基于近期已读指向，或明确回复仍保留的直接指向消息。
 
 ### 4.5 迁移映射（完全保持现状）
 
@@ -276,7 +249,7 @@ platform.yml 缺项 → 内核 DEFAULT_BEHAVIOR
 
 ### 5.3 执行指纹与重建
 
-指纹输入（顺序固定、可读）：`JSON.stringify(["session", preset, model?])`——会话的运行方式恒为 `session`，真正影响工具面的是挂的预设与模型；未指定会话级模型时不写空值进指纹，避免升级后旧绑定因数组长度变化被重建一次。
+[会话策略](../../src/session/policy.mjs)按运行模式、预设、可选模型和角色引用生成指纹。引用变化触发绑定隔离。相同引用的正文修订只影响下次规则投递，不单独重建会话。
 
 - `ensureChatModel` 的「已应用」缓存只用于省 RPC，**不再用于判断会话是否存活**。
 - 指纹变化 → 退役旧绑定 → 新建 DSH 会话 → 写入新指纹。
@@ -285,13 +258,11 @@ platform.yml 缺项 → 内核 DEFAULT_BEHAVIOR
 
 ### 5.4 平台话术与人格的落点
 
-平台话术只走**首轮前缀**，没有第二条通道：
+[提示词结构](PROMPT_STRUCTURE.md)在独立投递时为人格、机制和行为分别选取位置。执行体具备请求级隔离能力、当前绑定可核实且正文获准，才可使用系统段。直通会话不启用该能力，平台机制仍遵循直通可见性。当前 DSH 通过消息提供会话规则，预设不含动态角色正文。
 
-- `promptChannelOf()` 恒返回 `{ channel: 'prefix', requested: 'prefix', degraded: false }`。会话第一轮把平台话术整份放进唤醒消息，之后靠会话历史；台账在同一条对端会话内做指纹比对，内容没变时只给一行引用。
-- 执行体的 system prompt 不参与平台话术：那条通道只有部分执行体提供，用它会让同一份话术在两种执行体上落在不同位置，人格与边界的落点也会跟着漂。因此没有降级、没有 `degraded` 黄条。
-- 人格：注入模式下 `persona` 行（`@deepseek-ai/dsh-persona`，文本静态、与行为/权限无关）进系统提示词；直通模式不注入任何预设，人格与能力边界都走唤醒提示词块。
-- 能力边界：`buildSafetyPrompt({ permission, engine, chat, agentDefault })` 挂成唤醒块 `core-safety`（`slot: identity`、`priority: 95`）。文案按权限**条目名**给（`read-only` / `workspace-write` / `danger-full-access` / `auto` / `custom`），未知条目名只说「由执行体的沙箱与审批策略判定」——桥接拿不到目录项里的 sandbox/approval，这是刻意的取舍。
-- 送达方式：同一个块按 `平台调度的 `delivery.mode`` 追加「自动转发」（`true`：回合结束把最终文字发回去，工具已发过则跳过）/「工具发送」（`false`：只认发送工具）/ 会话内不提。
+- 消息内的规则以原文指纹判断，普通唤醒可用短引用，独立续谈只补到期或变化的内容。人格与平台彼此独立，时机见[刷新规则](PROMPT_BUDGET.md)。
+- 会话管理的 `persona.delivery` 区分无卡、停用、待核实、消息和已确认系统投递。管理员保存、安排刷新与执行体确认分别发生。
+- 能力边界由 `safety` 节点按权限与送达方式产生。工具发送、自动转发、管理员通道的权限与回执继续由实际发送链路执行。
 
 ### 5.5 Agent 平台与权限条目
 
@@ -299,7 +270,7 @@ platform.yml 缺项 → 内核 DEFAULT_BEHAVIOR
 
 | 端点 | 作用 |
 | --- | --- |
-| `GET /api/sessions/<key>/agent` | 会话详情「Agent 平台与执行体」块的唯一数据源：Agent 平台实例与 `instanceForeign`、`agentPreset`（`mode` / `value` / `options` / `catalogDefault`）、行为覆盖（有无会话级覆盖）、`promptChannel`、权限块。一条请求给全，页面不用为凑一块打四个接口；非 GET 一律 405 |
+| `GET /api/sessions/<key>/agent` | 会话详情「Agent 平台与执行体」块的唯一数据源：Agent 平台实例与 `instanceForeign`、`agentPreset`（`mode` / `value` / `options` / `catalogDefault`）、行为覆盖（有无会话级覆盖）、`requestSystem`、权限块。一条请求给全，页面不用为凑一块打四个接口；非 GET 一律 405 |
 
 **权限轴就是条目名透传**：值来自执行体权限目录（`permissionPresets.catalog()`），桥接不自建表、不映射等级。`/perm`、控制台 `PATCH /api/sessions/<key>/profile`、`/panic` 都会即时下发（`pinSessionPermission`），不再等下一次建会话。
 
@@ -398,12 +369,12 @@ platform.yml 缺项 → 内核 DEFAULT_BEHAVIOR
 
 头部一行：显示名或 key、健康度、当前会话 id（没有时写「还没有 DSH 会话，下一条消息到达时会自动创建」）。名称在头部只读，改走列表行的「重命名」弹窗（`POST /api/session/rename` 是显示名的唯一写口，`PATCH .../profile` 收到 `displayName` 回 400）。
 
-卡片（`.card--surface` 网格，外壳由 `cardHtml({variant:'surface', headLevel:4})` 生成；每卡独立保存、独立脏值状态）—— 三张常驻卡 + 两张默认收起的折叠卡。执行体与权限现值的正文只在「平台 › 该 Agent 平台 › 能力」与「全局配置 › 权限条目」，会话详情不复述（运行卡给一句指路）：
+会话映射、请求与审批、工作区各自的说明放在标签下方。会话详情使用四张常驻卡（`cardHtml` 的 `surface` 变体）和一张默认收起的危险操作折叠卡。
 
-1. 运行：注入预设开关（「使用 Agent 默认预设」，`inherit` 时跟随全局）、行为（只读展示生效值与「跟随平台 / 本会话有覆盖」）、权限条目（`inherit` + 执行体目录）、模型 / 具体模型 / 思考强度；卡底一行结论（生效：预设 / 行为 / 权限 / 模型，模型按「会话值 → 平台配置 → 未设置」），再往下是「这个会话能用的工具（∩ 求交）」折叠卡（§5.5）。
+1. 运行卡用于设置预设、权限条目和模型。工具能力在对应 Agent 平台的能力页查看。
 2. 人格与提示：来源 `inherit` / `off` / `card`（卡名必须在本地角色库中）+ 初始提示词（首次唤醒注入一次）。
 3. 唤醒与准入：一张表单栅格。模式（潜水 / 活跃）与关键词同行，触发四项（@ / 名字 / 提问 / 拍一拍）整行，允许（被动 / 主动，改的是全局名单，§4）整行并写当前生效的名单模式，最后一行「额度」只读展示两档剩余 token、暂存与未读溢出条数（合批窗口与投递预算归平台 `behavior` 段，见 `MESSAGE_PACING.md` §6）。名单内容本身在「配置 › 准入」里改，会话详情不再给跳转按钮。
-4. 关联（`collapse`，默认收起）：记忆计数 / 清空本会话 / 去记忆页；定时任务计数 / 去定时任务。
+4. 定时任务卡列出目标包含当前会话的任务、状态、时间与下次执行时间，提供定时任务管理入口。
 5. 危险操作（`collapse`，默认收起）：重建 DSH 会话 / 重置会话状态（后果文案分开写，§7.4）/ 换过 Agent 平台后的「在新平台上重开」（`/agent` 只提供 `instanceForeign` 这一个判据）；删除档案在列表行。
 
 ### 8.3 入口迁移
@@ -605,6 +576,6 @@ key 不符合目录字符集时：迁移**中止并列出全部非法 key**，�
 - **判据只有一句话**：`selfIdentityTextV2()` 的身份块写明「消息里的 who 标身份，owner 才是主人；groupRank 是群内角色，两者独立。」，快照脚注里的旧字段说明已删除；身份判断不再依赖字段名里出现 "owner"。
 - **owner 判定按地址**：`isOwnerAuthor()` 改为走 `actorForAddress()`；`src/admin/admins.mjs` 里空账号统一按「本进程当前账号」解析（`||` 而非 `??`），`owner.account` 留空不再让主人掉成普通用户。
 - **人物块带标注**：`renderPeopleBlock()` 接收 `whoOf`，群聊里给 owner/admin 的人物行标「主人」「管理员」，私聊不标；`core-people` 不再依赖已废弃的 `ownerQQ`。
-- **消息注入可配**：`GET|POST /api/config/message-inject` 管 `socialV2.context` 的 `wakeMessageLimit`（0–100，默认 20，0 表示不内联正文只报水位）/`fullTextMessages`（0–20，默认 6，末尾这几条给全文、更早的只给一行开头）/`wakeRecentLimit`（0–20）/`wakeMaxChars`（500–20000）/`inlineWakeMessages`，控制台「全局配置 → 扩展功能 → 消息注入」。
+- 由所属用户平台的「调度机制 → 消息注入」控制未读窗口、时效与正文内联，详见 [平台详情页](PLATFORM_PAGES.md)。
 
 

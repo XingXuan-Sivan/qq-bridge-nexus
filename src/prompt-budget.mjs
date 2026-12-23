@@ -1,10 +1,10 @@
-// 唤醒提示词台账：一行一唤醒，按注入块记账，只记体量与投递方式，正文一个字都不存。
+// 唤醒提示词台账：每次模型受理投递记一行，按注入块记账，只记体量与投递方式，正文一个字都不存。
 //
 // 记录形状（每一行都是一个唤醒的快照）：
-//   { at, k:'wake', key, reason, sessionId, total,
+//   { at, k:'wake'|'continuity'|'midturn', key, reason, sessionId, total,
 //     blocks: [{ id, owner, tag, status, mode, chars }, …] }
 //   · total  模型真正收到的总字符数（含快照与调度交代等不进块的部分）
-//   · mode   这一块本次是给了全文（full）、一行引用（ref），还是压根没渲染（omit）
+//   · mode   这一块本次是给了全文（full）、提醒（reminder）、一行引用（ref），还是压根没渲染（omit）
 //   · status 注册表报告的状态：injected / truncated / empty / skipped
 //
 // 为什么不按「平台/行为」两个汇总字段记：块会改名、会新增、会按平台不同，汇总字段一旦
@@ -20,8 +20,9 @@ export const PROMPT_TOTAL_WARN_CHARS = 20000;
 /** 单个台账文件的上限，超过就轮转到 `<file>.1`。 */
 export const PROMPT_BUDGET_MAX_BYTES = 4 * 1024 * 1024;
 
-const MODES = new Set(['full', 'ref', 'omit']);
-const STATUSES = new Set(['injected', 'truncated', 'empty', 'skipped']);
+const MODES = new Set(['full', 'ref', 'reminder', 'omit']);
+const STATUSES = new Set(['pending', 'confirmed', 'reminder', 'injected', 'truncated', 'empty', 'skipped', 'full', 'ref', 'omit', 'preset',
+  'error', 'off', 'timing', 'unchanged', 'no-trigger', 'no-match', 'unbound', 'disabled', 'unavailable', 'timeout']);
 
 function toBlock(raw) {
   const id = typeof raw?.id === 'string' ? raw.id : '';
@@ -32,6 +33,7 @@ function toBlock(raw) {
     tag: typeof raw.tag === 'string' ? raw.tag : '',
     status: STATUSES.has(raw.status) ? raw.status : 'skipped',
     mode: MODES.has(raw.mode) ? raw.mode : 'omit',
+    ...(raw.channel ? { channel: raw.channel, systemChars: Math.max(0, Number(raw.systemChars) || 0) } : {}),
     chars: Math.max(0, Math.round(Number(raw.chars) || 0)),
   };
 }
@@ -50,7 +52,7 @@ function normalizeRow(raw) {
   if (blocks.length === 0) return null;
   return {
     at,
-    k: 'wake',
+    k: ['continuity', 'midturn'].includes(raw.k) ? raw.k : 'wake',
     key,
     reason: typeof raw.reason === 'string' ? raw.reason : '',
     sessionId: typeof raw.sessionId === 'string' ? raw.sessionId : '',
@@ -143,10 +145,18 @@ export function createPromptBudgetLog({
     const table = new Map();
     for (const row of rows) {
       for (const block of row.blocks) {
+        if (block.status === 'timing') continue;
         let entry = table.get(block.id);
         if (!entry) {
-          entry = { id: block.id, owner: block.owner, tag: block.tag, samples: 0, chars: 0, maxChars: 0, full: 0, ref: 0, omit: 0 };
+          entry = { id: block.id, owner: block.owner, tag: block.tag, samples: 0, chars: 0, maxChars: 0, full: 0, ref: 0, reminder: 0, omit: 0, deliveries: {} };
           table.set(block.id, entry);
+        }
+        const counts = entry.deliveries[row.k] ??= { attempts: 0, included: 0 };
+        counts.attempts++;
+        if ((block.chars || block.systemChars) && block.mode !== 'omit') counts.included++;
+        if (!counts.last || row.at >= counts.last.at) {
+          counts.last = { at: row.at, status: block.status, mode: block.mode, chars: block.chars,
+            ...(block.channel ? { channel:block.channel, systemChars:block.systemChars } : {}) };
         }
         entry.samples += 1;
         entry.chars += block.chars;
@@ -166,7 +176,9 @@ export function createPromptBudgetLog({
         maxChars: entry.maxChars,
         full: entry.full,
         ref: entry.ref,
+        reminder: entry.reminder,
         omit: entry.omit,
+        deliveries: entry.deliveries,
         fullRate: entry.samples ? entry.full / entry.samples : 0,
       }))
       .sort((a, b) => b.avgChars - a.avgChars);
@@ -174,9 +186,9 @@ export function createPromptBudgetLog({
 
   /** 窗口内的统计。`threshold` 只影响 `overThreshold` 的计数，不改写任何一行历史。 */
   function stats({ threshold = PROMPT_TOTAL_WARN_CHARS } = {}) {
-    const key = stamp();
-    if (cache && cache.key === key) return cache.value;
+    const key = [stamp(), threshold].join('|');
     const cutoff = now() - windowMs;
+    if (cache && cache.key === key && cache.oldest >= cutoff) return cache.value;
     const rows = readRows().filter((row) => row.at >= cutoff);
     const totals = rows.map((row) => row.total);
     const limit = Number(threshold) > 0 ? Number(threshold) : 0;
@@ -188,7 +200,7 @@ export function createPromptBudgetLog({
       overThreshold: limit > 0 ? totals.filter((n) => n > limit).length : 0,
       blocks: tallyBlocks(rows),
     };
-    cache = { key, value };
+    cache = { key, value, oldest: rows.reduce((min, row) => Math.min(min, row.at), Infinity) };
     return value;
   }
 

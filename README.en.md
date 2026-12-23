@@ -1,150 +1,232 @@
-# QQ ↔ DeepSeek Harness Bridge
+<div align="center">
 
-**Supported systems: Windows · macOS · Linux** (qq-bridge-nexus v0.2.0 · repository <https://github.com/XingXuan-Sivan/qq-bridge-nexus>)
+# QQ Bridge Nexus
 
-**English**: [README.en.md](README.en.md) | **中文**: [README.md](README.md)
+[简体中文](README.md) · **English**
 
-> **qq-bridge-nexus v0.2.0** ([XingXuan-Sivan/qq-bridge-nexus](https://github.com/XingXuan-Sivan/qq-bridge-nexus)) — started from [Derpyu520/qq-bridge](https://github.com/Derpyu520/qq-bridge) v0.2.0-r3 and now a full rewrite (origin and licensing in [NOTICE.md](NOTICE.md)).
-> Version state: **0.2.0 is released on `main` (2026-11-15)**: user-side / agent-side platform decoupling (B0–B8),
-> platform unification (C1–C9) and execution-body generalization (P0–P6) all ship in this version.
-> It turns one QQ account into an "AI group member" driven by DeepSeek Harness (DSH) agents, and runs on **Windows, macOS and Linux**.
-> Most documentation is in Chinese: the step-by-step deployment guide is [docs/guides/DSH_DEPLOYMENT.md](docs/guides/DSH_DEPLOYMENT.md), the changelog is [CHANGELOG.md](CHANGELOG.md),
-> and the documentation index is [docs/README.md](docs/README.md).
-> Issues and release downloads: this repository's Issues / Releases.
+**Beyond QQ**
 
-QQ friends/groups become DSH conversations, and agent replies (including questions and tool approvals) are sent back to QQ.
+A modular, open-source chat platform that connects messaging networks to AI agents and lets you extend both with plugins.
 
-## What's in v1.x
+Windows · macOS · Linux
 
-| Feature | In one line | Doc (Chinese) |
+</div>
+
+## Why Nexus?
+
+The original qq-bridge connected QQ to DeepSeek Harness (DSH). Most tools available to the AI were built into the bridge. Adding a tool meant changing the bridge itself. Sharing that feature often meant asking someone else to run your fork.
+
+**Nexus is the meeting point for chat platforms, AI agents and plugins.** We rebuilt qq-bridge around a common conversation system. A new chat adapter can reuse the existing scheduler and character system. A new tool can ship with its own permissions, settings and management page, independently of the bridge.
+
+We also redesigned how an AI decides when to join a group conversation, whose replies to follow and when to step away. For long-term companions, we built a character memory system on **Soulkit**, an independent framework for organizing and retrieving knowledge.
+
+> **What ships today**　Nexus supports multiple connected chat platform instances. The included chat adapter is QQ, with NapCat and SnowLuma as backend options. The agent adapters are DSH and ACP. Other messaging networks require their own adapters.
+
+## Deploy with an agent
+
+Paste this into a coding agent with local terminal access, such as Codex, Claude Code or DSH. If you already have the source, open that directory first.
+
+```text
+Deploy https://github.com/XingXuan-Sivan/qq-bridge-nexus locally using docs/guides/DSH_DEPLOYMENT.md.
+Keep existing settings and data, then start and verify the console. I'll handle QQ login and credentials. Restrict access to a test chat before connecting.
+```
+
+Have a working model and a QQ backend available. You handle account access and sign-in. This page describes 0.5.0. If the latest stable release is older, follow the instructions bundled with that release. Prefer the terminal? See [Manual installation](#manual-installation).
+
+## One core, three ways to extend it
+
+```mermaid
+flowchart LR
+    A["Chat platforms and accounts"] <--> B["Chat adapters"]
+    B <--> C["Nexus · conversations, scheduling and permissions"]
+    C <--> D["Agent adapters"]
+    D <--> E["DSH or an ACP agent"]
+    F["Plugins · tools, prompts and pages"] <--> C
+    G["Web console"] --> C
+```
+
+### Connect a chat platform
+
+An adapter handles connections, messages, identities, quotes, mentions and media. Nexus routes each event to a conversation, checks access, decides when to respond and returns the reply through the right account.
+
+For example, a live chat adapter would need to understand rooms, viewers and the network's messaging protocol. It can reuse the existing logic for grouping bursts of messages, deciding who can wake the agent and selecting the right persona. The adapter declares its capabilities so unavailable actions can be left out of the agent's tools.
+
+### Choose an agent host
+
+With **DeepSeek Harness**, you can install the Nexus preset and tools and choose a model, reasoning effort and permissions in the console. The **Agent Client Protocol (ACP)** adapter can start and manage a compatible agent using the modes that agent provides.
+
+Each adapter translates session activity, tool use and approval requests. Available capabilities depend on the host and the permissions you grant.
+
+### Ship an entire feature as a plugin
+
+Nexus declares each bridge action once and uses those declarations and platform capabilities to generate tool entries and instructions for the model. Plugins can participate in the same system.
+
+A plugin can be as small as a chat command or as large as a standalone application. Soulkit receives conversations and delivery receipts, retrieves relevant memories before a reply, registers tools the agent can call and adds a character manager and interactive graph to the console.
+
+| Extension point | What you can build |
+| --- | --- |
+| Messages, delivery, membership and connection events | Track arrivals, departures and which replies actually reached the conversation |
+| Inbound filters and outbound transforms | Select messages or adapt the response format |
+| Commands, actions and tools | Add commands people can invoke and operations agents can perform |
+| Prompt nodes | Retrieve context for the current message when it is needed |
+| Settings, storage and pages | Keep separate state and provide forms, editors or a full interactive interface |
+
+The plugin manager shows permissions, support information, documentation and audit records. It supports enabling, reloading, updating and uninstalling plugins. The marketplace accepts custom indexes and direct installation links. New installations enable **Soulkit Memory** and **Audio & Video Processing** by default and leave the **slang dictionary** off. The default index currently has no additional third-party listings. Only install code you trust.
+
+## What changed from qq-bridge?
+
+The original already supported custom characters, group chat simulation, approvals and usage tracking. This comparison covers the evolution of Nexus since the fork, using the archived upstream project as the reference.
+
+| Area | Original qq-bridge | Nexus |
 | --- | --- | --- |
-| **Windows + macOS + Linux** | Windows / Linux use SnowLuma 2.x or NapCat as the QQ backend, macOS uses NapCat; all three have a no-window way to start | [DSH_DEPLOYMENT.md](docs/guides/DSH_DEPLOYMENT.md) |
-| **Interface platform** | `interface-platform/` (in this repo): a unified access layer between the bridge and QQ backends. Discovers accounts from the backend's folder, can serve SnowLuma and NapCat at the same time, and leaves room for WeChat / Discord / KOOK connectors later | [interface-platform/README.md](interface-platform/README.md) |
-| **Control center** | One local web page for the bridge, the interface platform and the QQ backends: start/stop buttons (QQ backends are only ever started by you), version and update checks, the NapCat login QR code shown right on the page, an overall status bar | [CONTROL_CENTER.md](docs/guides/CONTROL_CENTER.md) |
-| Cross-group identity | People are identified by QQ number only — same person, different group nicknames, still one person; same nickname, different numbers, never merged | [CONTINUITY.md](docs/guides/CONTINUITY.md) |
-| Layered person memory | Group / private / global layers; by default only "this is the same person" is shared across groups, and visibility is enforced by the program when memory is injected | same |
-| Member-join awareness | New members, known people joining another group, and returning members are recognised separately; existing members are not treated as newcomers on first deployment | same |
-| Owner admin channel | Private chat `/mode agent L1~L3` → confirmation code → (TOTP for L3) → switch; `/panic` falls back at once | [ADMIN_CHANNEL.md](docs/guides/ADMIN_CHANNEL.md) |
-| Permission tiers | L0 group member / L1 read-only agent / L2 workspace read-write / L3 full access with per-action approval; there is no approval-free mode | same |
-| Approvals, fallback, audit | Numbered approvals `#n` with the real command arguments; idle high-privilege sessions fall back after 30 minutes; every change is reported to the owner; hash-chained audit log | same |
-| Mode switches keep memory | Entering agent mode puts the group / private chat sessions to sleep instead of archiving them; after fallback they resume as-is. The new agent session gets a handover of the recent private chat (owner private only, redacted; since v1.1.0 it can also include the AI's long-term notes from that chat). High-privilege sessions are still archived | [ADMIN_CHANNEL.md](docs/guides/ADMIN_CHANNEL.md) |
-| Scheduled tasks | Send a fixed message, or have the AI say something, at set times in a chosen time zone: daily / weekly / workdays / monthly / random N times / cron and more, with a live preview of the next 5 runs. Also from the owner's private chat via `/remind` or by asking the AI; group targets need the owner's confirmation | [SCHEDULER.md](docs/guides/SCHEDULER.md) |
-| Scheduled silence | Time ranges (several, each with its own switch, chosen days and time zone) during which the AI is not woken at all, to save tokens; messages are still recorded, and conversations that addressed the AI get one wake when the range ends. One click fills in DeepSeek's peak hours | [SILENCE.md](docs/guides/SILENCE.md) |
-| Persona changes take effect | In simulation mode (`reserved2`), switching or editing the persona now reaches running conversations at their next wake (or immediately, if you choose), without recreating sessions; memory and group rules are untouched | [roles/README.md](roles/README.md) |
-| Long-session compaction | When a simulation conversation's last step read more than a threshold (300k tokens by default; adjustable from 50k to 800k in the console, or leave it to DSH at about 800k), the bridge compacts it once while idle. The slang table and sticker block are only injected in full when they change. Measured: group A went from 679k to 33k tokens per step | [CONFIGURATION.md](docs/guides/CONFIGURATION.md) |
-| Token mis-copy recovery | When the AI mis-copies its session token by one or two characters it gets a clear hint; after 3 misses the bridge issues a fresh token (session and memory untouched). Audited internal output in simulation mode no longer posts an interception notice to the group | [CHANGELOG.md](CHANGELOG.md) |
-| Usability | Scheduled silence can wake only on @ / private messages; "Restore default persona" in the console (the edited copy is backed up first); edit the send limits on the overview page and see how often they were hit; one click to have the AI describe stickers | [SILENCE.md](docs/guides/SILENCE.md) |
-| Per-conversation persona | Each group / private chat can use its own persona card or none; the rest follow the global one. The owner's `/role <name>` / `/role off` / `/role default` in QQ now changes only the current conversation; a change only wakes conversations whose card actually changed | [roles/README.md](roles/README.md) |
-| Backfill after disconnects | After the link to QQ drops (computer sleep, NapCat restart…), the bridge fetches the messages it missed through the history API, keeping their original time so the AI knows they are late; commands and confirmation codes in backfilled messages are never executed; failed fetches are retried | [CONFIGURATION.md](docs/guides/CONFIGURATION.md) |
-| Quoted merged forwards | Quoting an older merged forward no longer stalls the message for 30 s; the AI can open the quoted forward (nested ones too), results are cached | [CHANGELOG.md](CHANGELOG.md) |
-| DSH model picker | Provider / model / reasoning effort as three linked selects fed by DSH's own model catalog, applied from the next message without a restart; warns about third-party providers (chat content leaves DeepSeek), turns images into text for models that can't see images, and lists unpriced models as "priced: missing" instead of estimating | [CONFIGURATION.md](docs/guides/CONFIGURATION.md) |
-| DSH 0.2.x | Works with DSH 0.2.0-rc.2 through 0.2.2-rc.2 (adaptation baseline in `dsh-baseline.json`); the random port is detected automatically and the bridge follows it after DSH restarts | [DSH_020_ADAPTATION.md](docs/guides/DSH_020_ADAPTATION.md) |
+| Extending the agent | QQ tools shipped with bridge code, MCP services and DSH presets | Plugins can add tools, commands, settings, data and pages and ship their own updates. |
+| Connectivity | The main path linked SnowLuma, QQ and DSH | Chat and agent adapters are independent. Conversations include platform and account identity. |
+| Characters and access | Chat modes bundled behavior and presets | Persona, workspace, conversation behavior and host permissions can be assigned separately. |
+| Group participation | Two generations of simulation handled participation and waiting separately | Two pacing presets share one scheduler, with brief follow-up windows for a speaker or reply target. |
+| Long-term memory | Role cards and chat history supplied background | Soulkit maintains a library per character with links back to events and original dialogue. |
+| Prompt inspection | Presets, prompt text and runtime logs | A tree shows which core and plugin sections were delivered, folded, empty or late. |
+| Approvals | Owner identity, mode, preset and chat lists governed access | Reactive and proactive access are separate. Workspaces, host permissions and individual approvals have distinct controls. |
+| Operations | Local console and launch scripts | A control center manages processes and backends. The bridge console manages chats, plugins, scheduled tasks and usage. |
 
-## Deployment (no-window launchers)
+## Group chat that leaves room for people
 
-You need: Node.js ≥ 22.13; the DSH desktop app or CLI (0.2.0-rc.2 / 0.2.1) with a model account configured inside DSH; and a QQ backend that **you** install and log in to —
-**Windows**: SnowLuma (full build) or NapCat.Shell; **macOS**: QQ for Mac + the [NapCat Mac installer](https://github.com/NapNeko/NapCat-Mac-Installer/releases);
-**Linux** (x64 / arm64): SnowLuma 2.x full build (`…-linux-x64.tar.gz` / `…-linux-arm64.tar.gz`, needs the Linux QQ client on the machine) or NapCat;
-NapCat needs a WebSocket server enabled in its WebUI at `127.0.0.1:3001`. This project never downloads or installs a QQ backend.
+A convincing character needs time to listen. The scheduler makes separate decisions about when to read, when to speak and how long to keep following a conversation.
 
-**One-time install** (in a terminal, in the project folder):
+- **Someone sends three short messages.** A brief pause lets related messages arrive together. Direct questions, mentions and quotes retain priority over subsequent chatter.
+- **The same person adds a detail without mentioning the bot.** A character can briefly follow that speaker or reply target and then return to its usual pace.
+- **A request changes while the agent works.** The inbox keeps new messages available so the agent can check for corrections before finishing.
+- **Two people are talking to each other.** The agent can stay quiet. Messages clearly meant for someone else are treated separately.
+- **The room goes quiet.** A follow-up after a recent exchange and a fresh conversation opener have separate settings. The time of day, recent activity and unanswered openers can all reduce the chance of speaking.
 
-| Step | Windows (PowerShell) | macOS / Linux (Terminal) |
-| --- | --- | --- |
-| Dependencies | `npm ci` | `npm ci` |
-| Config file | `Copy-Item config.example.json config.json` | `cp config.example.json config.json` |
-| Edit config | Fill in `owner` (`{platform, account, id}` or a bare id), `allow.groups` / `allow.private`, `dsh.provider` ([fields](docs/guides/CONFIGURATION.md)) | same |
-| Install into DSH | `node scripts\setup-dsh.mjs`, then **restart DSH** | `node scripts/setup-dsh.mjs`, then **restart DSH** |
-| No-window launcher | `control-center-hidden.vbs` is included | **macOS**: double-click `control-center.command` once - the first run creates "QQ Bridge 控制中心.app" and selects it in Finder (or run `npm run mac-app`)<br>**Linux**: `npm run linux-service -- --enable` creates and starts a systemd user service (runs in the background, starts at login) |
+The first preset favors immediate reactions. The second leaves more time for follow-up messages. Tune timing under **平台配置 → 调度机制** and triggers and style under **行为表现**. The model can reply in short bursts, send a sticker or keep a long explanation together. There is no forced split at a character limit.
 
-You don't fill in `snowluma.*` (the backend address and token) by hand — "接入桥接" (link bridge) below writes it for you.
-Optional: `npm run test:audit` (offline self-check), `npm run admin:totp-setup` (TOTP for L3).
+To prevent unsolicited conversation starters, disable proactive behavior for that chat. A scheduled check is an opportunity to speak, and the agent can choose silence.
 
-**First start:**
+## Soulkit memory
 
-1. Double-click the no-window launcher (Windows: `control-center-hidden.vbs`; macOS: "QQ Bridge 控制中心.app"). The control center opens in your browser.
-   On macOS the system asks once whether "QQ Bridge 控制中心" may access data from other apps — click **Allow** (it reads NapCat's config inside QQ's container).
-   Linux: once the service is running, open `http://127.0.0.1:3099/#t=<contents of state/control-center-token>` (on a desktop, the "QQ Bridge 控制中心" launcher also works);
-   on a server, forward the port first with `ssh -L 3099:127.0.0.1:3099 <server>`.
-2. **接口平台 (Interface platform) → 概览 (Overview)**: click "开启" (turn on) on a backend card:
-   - Windows / Linux · SnowLuma: first pick the SnowLuma folder under "接入实例 → 本机 SnowLuma 程序" with "浏览…", then "开启 SnowLuma"; scan the QR code in SnowLuma's WebUI the first time;
-   - NapCat: "开启 NapCat" (on Windows / Linux, pick the launch file first in "管理 NapCat 程序 → NapCat 设置"; on Linux also pick the NapCat folder); when a scan is needed, the QR code appears right on the card.
-3. **接口平台 → 设置 (Settings)**: click "接入桥接" (link bridge).
-4. **桥接 (Bridge)** tab: click "启动桥接" (start bridge). Done when the status bar is all green (interface platform "1 账号就绪 · 桥接已接入", QQ "在线 <bot>", DSH "已就绪").
+The Soulkit plugin can run a local service or connect to a standalone instance. Basic retrieval works without a separate vector database.
 
-**Every day:** double-click the launcher → turn on the backend → start the bridge. To quit, use "退出控制中心" at the top right of the page (it also stops the bridge,
-the interface platform and the QQ backend it started). After updating or moving the project, run `npm run mac-app` again on macOS, or `npm run linux-service -- --enable` on Linux.
-Don't start the bridge with `start.bat` / `npm start` while the control center is also running it.
+Character memory separates **what happened**, **what the character understood** and **what might change next time**. A request to let someone finish speaking is a piece of dialogue. A preference for sharing thoughts first is an interpretation. Waiting before offering suggestions is a possible change in behavior. Each can be checked against the original conversation.
 
-The full guide for a DSH agent (checks, expected output, common errors, update / backup / rollback) is **[docs/guides/DSH_DEPLOYMENT.md](docs/guides/DSH_DEPLOYMENT.md)**.
+Every character has a portable Markdown vault. Authorized chats can share the same character's experiences. Retrieval considers the current speaker, topic and recent events. The agent can also request the original wording.
 
-## Architecture
+Use the library to inspect or edit cards. Search the graph, zoom, drag nodes and click to read the linked evidence. You can also open the character folder in Obsidian. The service runs with the plugin or on a separate host.
 
-```
-QQ client (bot account)
-   ⇅  SnowLuma (Windows / Linux) or NapCat (macOS / Windows / Linux) — OneBot v11 WebSocket (default 3001)
-Interface platform (127.0.0.1:3120; OneBot-compatible entry /onebot/v11/ws)
-   ⇅
-qq-bridge (bridge console 127.0.0.1:3100)  ──►  DSH Web API (desktop app or `dsh web`)
-   ▲                                                   │
-   └──────── agent replies / questions / approvals ────┘
+### Create your first character
 
-Control center 127.0.0.1:3099 manages the bridge, the interface platform and the local QQ backend programs.
+**Soulkit Memory is on by default.** The local service starts with Nexus. If Python 3.11 or later is unavailable, the first launch needs internet access to download a runtime.
+
+1. Choose **记忆 → 角色管理 → 新建角色**. Save a name and persona to create a library and its matching Nexus persona card.
+2. Assign that persona under **会话与审批 → 会话映射 → 管理**. Existing standalone personas are not enrolled automatically.
+3. Ask the character to remember a date. Later, ask about it. Check **提示词结构** to see whether memory reached the model.
+
+Capture, retrieval and memory tools are enabled by default in built-in mode. Ordinary chat is archived first. Explicit requests can create long-term memories. Automatic extraction from ordinary chat requires a configured processing model. Use separate characters for conversations that must remain private from one another.
+
+## Everyday controls
+
+| Console page | What you can do |
+| --- | --- |
+| 会话与审批 | Assign personas, workspaces and permissions, handle tool approvals and answer agent questions. |
+| 提示词结构 | Preview prompts and inspect actual delivery for the past 24 hours, including timeouts and unchanged content. |
+| 定时任务 | Schedule a fixed message or ask an agent to work at a particular time. Pause tasks and inspect execution history. |
+| 技能 · MCP · 命令 | Manage external tools and skills. Edit several command permissions in one save. `/help` reflects the caller's access. |
+| 运行总览 · 日志与运维 | Check connectivity, usage, cost estimates and logs. Git installations can check for updates and restart after a safe fast-forward. |
+
+## Manual installation
+
+### 1. Prepare QQ and DSH
+
+Run `node -v` and `npm -v`. Nexus needs Node.js 22.13 or later. Other components may have higher requirements. Configure a model in [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) and verify a reply there first. Prepare NapCat or an existing SnowLuma installation. Keep OneBot disconnected until you have set access rules.
+
+### 2. Get the code
+
+Extract a [release](https://github.com/XingXuan-Sivan/qq-bridge-nexus/releases) and open the directory containing `package.json`. Alternatively, clone the stable branch.
+
+```bash
+git clone https://github.com/XingXuan-Sivan/qq-bridge-nexus.git
+cd qq-bridge-nexus
 ```
 
-- **QQ side**: `@snowluma/sdk` provides the OneBot v11 WebSocket client; through the interface platform the bridge works the same with SnowLuma or NapCat.
-- **DSH side**: session Cookie minted offline from the persistent local signing key, `/api/<namespace>/<method>` slash RPC, and `/api/remote.mux` + `session/follow`
-  event stream; verified on DSH 0.2.0-rc.2 and 0.2.1. The per-session model comes from `config.json`'s `dsh.model` (default `deepseek-flash`).
-- **Agent tools**: three bundled MCP servers expose a restricted QQ toolset (`qq_status`, `qq_get_group_history`, `qq_send_group_message`, `qq_reply`, …),
-  a read-only host probe, and a read-only `web_search` / `web_fetch` pair with SSRF protection. The AI has no tool that starts or stops a QQ backend, and no privilege-escalation tool.
-- **Bridge console** (`http://127.0.0.1:3100`, opened from the control center with the token filled in): mode switching, personas, scheduled tasks, silence (manual and scheduled), whitelist/admin settings,
-  slang library (candidates split into "to research" / "researched"), memory, stickers, and token usage & cost
-  (see [docs/guides/TOKEN_USAGE_CONSOLE.md](docs/guides/TOKEN_USAGE_CONSOLE.md)).
+Install dependencies and create a configuration only if one does not already exist.
 
-## Features (inherited from upstream)
-
-- Bridges QQ group/private messages to DSH agent sessions; whitelist/blacklist access control, fail-closed by default.
-- Social simulation mode ("simulated group member", `reserved2`) with full simulated-group-member tooling.
-- Space-based message splitting for more natural multi-message replies.
-- Sensitive-text audit prevents paths/credentials from being sent to QQ.
-- Slang / network-expression learning with human confirmation; lightweight memory; sticker library.
-
-## Security notes
-
-- `config.json`, `state/` and `interface-platform/state/` are **never committed or released**; the repository only ships `config.example.json`.
-- MCP send tools enforce whitelist checks and reject CQ-code injection; the audit layer filters local paths, credentials and tokens.
-- Simulation sessions get **no local execution tools at all**: the preset's `qq-tool-restrict` row hides them at registration time and a runtime allowlist rejects anything outside the QQ MCP namespaces.
-- Mode and permission changes are only executed by the bridge itself (owner admin channel with confirmation codes, TOTP for L3); full access is never mapped to DSH's approval-free `danger-full-access`.
-- The control center, bridge console and interface platform listen on loopback only and each uses its own token.
-- See [RULES.md](RULES.md) and [docs/guides/SECURITY_BASELINE.md](docs/guides/SECURITY_BASELINE.md).
-
-## Repository layout
-
-```
-qq-bridge-nexus/            # the cloned folder is named dsh-qq
-  config.example.json        # sanitized config template (the real config.json is never in the repo)
-  control-center-hidden.vbs  # Windows no-window launcher (control-center.bat = with a small window)
-  control-center.command     # macOS launcher in Terminal; `npm run mac-app` builds the no-window app
-  interface-platform/        # the interface platform (own package.json, tests and state/)
-  src/                       # bridge core, MCP servers, control center (src/launcher/), feature modules (scheduler/, silence-schedule.js, role-refresh.js, …)
-  public/                    # control center and bridge console web pages
-  profiles/                  # the single source for the four-layer config (platforms, agent-platforms, plans, schemas)
-  artifacts/<agent-platform>/ # build outputs of that platform's adapters (currently only dsh/)
-  roles/                     # persona cards
-  scripts/                   # setup, tests and helper scripts
-  docs/                      # documentation: spec/ (current contracts), guides/, design/ (dev branch only), release/, archive/; index: docs/README.md
-  state/                     # runtime data (not in repo)
+```bash
+npm ci
+node -e "const fs = require('node:fs'); if (fs.existsSync('config.json') === false) fs.copyFileSync('config.example.json', 'config.json')"
 ```
 
-The standalone **voice sender tool** (`voice-tool/`) is an optional sibling project, not part of this repository; its tests are skipped when it is absent.
+### 3. Configure connections
 
-## Testing
+| In `config.json` | What to check |
+| --- | --- |
+| `owner` | Set the administrator's account. For a single QQ account, replace the sample ID in `{"platform":"qq","account":"","id":"12345678"}`. |
+| `platforms.agents.dsh.options` | Match `provider` and `model` to the working DSH configuration. |
+| `platforms.agents.dsh.endpoint.baseUrl` | Usually empty on the same machine. Nexus discovers DSH locally. |
+| `platforms.users.qq.transport` | For a direct connection, match `wsUrl`, `httpUrl` and `accessToken` to your backend. The example uses ports 3001 and 3000 respectively. |
 
-`npm run test:audit` runs the offline regression suite (no credentials, DSH, QQ or network): 63 scripts. On macOS and Linux, `test-console-encoding.mjs` fails by design
-(it checks the Windows console's `chcp`), so expect 62/63 there. The interface platform has its own suite: `cd interface-platform && npm test`.
-Test list and conventions: [docs/guides/TESTING.md](docs/guides/TESTING.md). `npm run self-test` runs a DSH-side link test (needs DSH, no QQ).
+If using the bundled gateway, choose **接口平台 → 设置 → 桥接接入 → 接入桥接** in the control center to configure the connection.
 
-## Compliance
+Install the DSH preset and tools, then restart DSH.
 
-SnowLuma and NapCat are independent third-party projects, not affiliated with Tencent/QQ, and are not distributed with this project. This project is for learning and
-technical research only; please follow the relevant terms and the QQ User Agreement.
+```bash
+node scripts/install-agent-platform.mjs dsh
+```
+
+The installer detects the profile. Append `desktop` or `web` to choose explicitly. Run the installer again after moving the project directory.
+
+### 4. Start Nexus
+
+```bash
+npm run control-center
+```
+
+Open the [control center](http://127.0.0.1:3099/), start the bridge, then open the [bridge console](http://127.0.0.1:3100/). The default login token files are `state/control-center-token` and `state/console-token` respectively.
+
+| Launch option | Entry point |
+| --- | --- |
+| Foreground bridge | `npm start` when the control center is not already running the bridge |
+| Windows background | Double-click `control-center-hidden.vbs` |
+| macOS | Open `control-center.command` or build the app with `npm run mac-app` |
+| Linux user service | `npm run linux-service -- --enable` for automatic startup with systemd |
+
+### 5. Verify a single conversation
+
+> [!IMPORTANT]
+> A fresh installation uses empty blocklists for both passive and proactive access. Ordinary chats are allowed by default. Use allowlists to limit participation.
+
+1. Under **全局配置 → 准入**, allow passive access only for a test chat. Set the proactive allowlist to empty.
+2. Start your QQ backend, sign in and check that QQ and DSH are connected.
+3. Mention the bot in the test group. Verify the persona, workspace and permissions in **会话与审批**.
+4. If the bot stays silent, check connectivity, access rules, the model and logs. The second preset allows a pause before responding.
+
+## FAQ
+
+**Can I add another chat network?** You need an adapter that understands that network's identities, messages and endpoints.
+
+**How do I restrict replies to mentions?** Disable unsolicited messages first. Then review ordinary message sampling, backlog checks and other triggers in the behavior settings. Disabling proactive openers still allows follow-ups.
+
+**What about video and voice?** The [audio and video plugin](builtin-plugins/media-av/GUIDE.md) extracts frames, subtitles and audio. By default, it only checks for FFmpeg and FFprobe on your machine. On Windows and Linux (x64 and ARM64), open the plugin from Global Settings → Media Processing to install, reinstall or remove a verified build. Other systems can use a local installation. You can ask what happens at a particular time in a video. For a shared page, the agent first needs to obtain the video with its own tools. It can then request frames or subtitles from a workspace file or a public direct file URL. Transcription requires a configured provider. Voice sending is off by default.
+
+**Does everything stay local?** Configuration, conversation state and built-in vaults live locally by default. Remote models, services and plugins can process content sent to them. Keep credentials and runtime data private.
+
+## Upgrades and documentation
+
+Before upgrading from 0.4.x, back up configuration, state, roles, plugins, workspaces and external memory data. Version 0.5.0 requires plugin API 4. Legacy people and memory modules have retired. Their data is not imported automatically.
+
+| Topic | Guides |
+| --- | --- |
+| Releases | [0.5.0 upgrade notes](docs/release/RELEASE_NOTES_v0.5.0.md) · [Changelog](CHANGELOG.md) |
+| Installation | [Deployment](docs/guides/DSH_DEPLOYMENT.md) · [DSH setup](docs/guides/DSH_SETUP.md) · [Control center](docs/guides/CONTROL_CENTER.md) |
+| Conversation design | [How the presets differ](docs/guides/SCHEDULING_CONVERSATION.md) · [Scheduling](docs/spec/SCHEDULING_SPEC.md) · [Soulkit](builtin-plugins/soulkit-memory/GUIDE.md) |
+| Access | [Workspaces](docs/spec/WORKSPACE_MODEL.md) · [Presets and permissions](docs/spec/PERMISSION_PRESET_MODEL.md) · [Project rules](RULES.md) |
+| Extensions | [Write a plugin](docs/guides/PLUGIN_AUTHORING.md) · [Add a platform](docs/guides/ADD_USER_PLATFORM.md) · [Actions](docs/spec/ACTION_MODEL.md) |
+| Development | [Docs](docs/README.md) · [Testing](docs/guides/TESTING.md) · [Issues](https://github.com/XingXuan-Sivan/qq-bridge-nexus/issues) |
+
+## Related projects and credits
+
+[Soulkit](https://github.com/XingXuan-Sivan/soulkit) powers character memory in Nexus. Its repository covers standalone deployment, integration with other applications and the structure of Markdown vaults.
+
+Nexus grew out of [Derpyu520/qq-bridge](https://github.com/Derpyu520/qq-bridge) `v0.2.0-r3`. We thank the original project for its work on QQ messaging, DSH tools and group simulation.
+
+[qq-bridge-enhanced (dsh-qq)](https://github.com/h-D-ACE/dsh-qq) informed the gateway and control center. [AstrBot](https://github.com/AstrBotDevs/AstrBot) inspired the multi-platform, workspace and plugin design.
+
+Nexus is independently maintained and has no official affiliation with Tencent, QQ, DeepSeek or the backend projects. [MIT license](LICENSE) · [Attribution and third-party notices](NOTICE.md)

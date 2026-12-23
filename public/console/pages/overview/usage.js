@@ -105,7 +105,7 @@ function renderUsageChartLegend(el, metric, platformOrder, bands) {
   if (metric === 'tokens') {
     parts.push(['usage-seg-miss', '未命中输入'], ['usage-seg-hit', '命中输入'], ['usage-seg-out', '输出']);
   } else if (usageChartStack === 'platform' && platformOrder.length > 1) {
-    platformOrder.forEach((pf, i) => parts.push([null, platformLabel(pf), CHART_PLATFORM_FILLS[i % CHART_PLATFORM_FILLS.length]]));
+    platformOrder.forEach((pf, i) => parts.push([pf ? `usage-fill-${i % CHART_PLATFORM_FILLS.length}` : 'usage-fill-unknown', pf ? platformLabel(pf) : '未归属']));
   } else {
     parts.push(['usage-bar', '花费']);
   }
@@ -307,10 +307,12 @@ function renderUsageChart(series) {
   // 窗口里出现过的平台（按花费倒序），分平台堆叠和图例都按这个顺序上色。
   const platformOrder = [];
   for (const b of buckets) {
-    for (const pf of Object.keys(b.byPlatform || {})) if (!platformOrder.includes(pf)) platformOrder.push(pf);
+    for (const pf of Object.keys(b.byPlatform || {})) if (pf && !platformOrder.includes(pf)) platformOrder.push(pf);
   }
   const platformCost = (pf) => buckets.reduce((acc, b) => acc + (b.byPlatform?.[pf]?.cost || 0), 0);
   platformOrder.sort((a, b) => platformCost(b) - platformCost(a));
+  // 没登记平台的消耗（早期插件 Agent 会话写下的 internal:* 之类）单独收成一格，图例里明确写成「未归属」。
+  if (platformCost('') > 0) platformOrder.push('');
 
   // 柱：花费视图按平台堆叠（只有一个平台时就是单色柱），token 视图按 未命中/命中/输出 堆叠。
   for (let i = 0; i < buckets.length; i += 1) {
@@ -362,9 +364,8 @@ function renderUsageChart(series) {
           const y = top + acc;
           acc += segH;
           const rect = svgEl('rect', {
-            class: 'usage-seg usage-seg-platform', x, y, width: barW, height: Math.max(0.6, segH),
+            class: 'usage-seg usage-seg-platform' + (pf ? ' usage-fill-' + (platformOrder.indexOf(pf) % CHART_PLATFORM_FILLS.length) : ' usage-fill-unknown'), x, y, width: barW, height: Math.max(0.6, segH),
             rx: pi === present.length - 1 ? 2 : 0, opacity,
-            fill: CHART_PLATFORM_FILLS[platformOrder.indexOf(pf) % CHART_PLATFORM_FILLS.length],
           });
           rect.appendChild(tooltip.cloneNode(true));
           group.appendChild(rect);
@@ -464,6 +465,7 @@ async function refreshUsageChart() {
 // 金额一律在渲染时算，价目表改了不需要重算历史。
 let usageSelectedKey = '';
 let usageConversationsCache = [];
+let usagePlatformTotals = [];
 // 3 秒轮询会在数据变化时重建整个表格；筛选值必须存在模块里，
 // 否则用户刚选中「仅私聊」，下一条采样到达就把下拉退回「全部」。
 let usagePlatformFilter = 'all';
@@ -521,7 +523,7 @@ function usageTierTag(tier) {
 // `platform@account:` 前缀里还带账号，手动拆容易把「账号为空的默认地址」和
 // 「账号叫 xxx」混在一起；拆错就会把私聊画成群聊。
 function usagePlatformText(platform) {
-  return platform ? platformLabel(platform) : '—';
+  return platform === 'plugin' ? '插件' : platform ? platformLabel(platform) : '—';
 }
 function usageKindTag(kind, valid) {
   if (!valid) return '<span class="tag tag--danger">未归属</span>';
@@ -530,35 +532,8 @@ function usageKindTag(kind, valid) {
 }
 function usageSessionLabel(meta, fallbackKey) {
   if (!meta || !meta.valid) return String(fallbackKey ?? '—');
+  if (meta.platform === 'plugin') return '插件 · ' + meta.id;
   return [platformLabel(meta.platform), conversationTypeLabel(meta.kind), meta.id].filter(Boolean).join(' · ');
-}
-
-// ── 四指标按平台拆分 ─────────────────────────────────────────────────────
-// 多平台并存时顶部四个指标是「全部平台合计」；这一行把它们按平台拆开，
-// 否则接上第二个平台后没人看得出钱花在哪个平台。
-function renderUsagePlatformSplit(t, sym) {
-  const host = document.getElementById('usagePlatformSplit');
-  if (!host) return;
-  const list = Array.isArray(t.byPlatform) ? t.byPlatform.filter((p) => p.platform) : [];
-  // 只有一个平台时收起来：合计本来就等于它，拆开只是重复。
-  if (list.length < 2) {
-    host.hidden = true;
-    host.dataset.platformSig = '';
-    host.innerHTML = '';
-    return;
-  }
-  const sig = list.map((p) => [p.platform, p.cost, p.totalTokens, p.turns].join(',')).join('|');
-  if (host.dataset.platformSig === sig) return;
-  host.dataset.platformSig = sig;
-  host.hidden = false;
-  host.innerHTML = list.map((p) => (
-    '<span class="usage-platform-chip">'
-    + '<span class="usage-platform-chip-name">' + esc(platformLabel(p.platform)) + '</span>'
-    + '<span class="usage-platform-chip-value">' + usageMoney(p.cost, sym) + '</span>'
-    + '<span class="meta">' + usageNum(p.totalTokens) + ' token ｜ 命中 ' + usagePct(p.cacheHitRate)
-    + ' ｜ ' + usageNum(p.turns) + ' 轮 ｜ ' + usageMoney(p.avgCostPerTurn, sym) + '/轮</span>'
-    + '</span>'
-  )).join('');
 }
 
 function usageTable(box, { sig, ...opts }) {
@@ -578,7 +553,8 @@ function usageKeyFilterOptions(selected) {
 
 // 平台下拉：登记过的平台 + 数据里出现过的（注册表还没加载完也不丢项）。
 function usagePlatformOptions() {
-  return platformFilterOptions(usageConversationsCache.map((c) => c.platform));
+  return platformFilterOptions(usageConversationsCache.map((c) => c.platform))
+    .map(item => item.value === 'plugin' ? {...item,label:'插件'} : item);
 }
 
 // 类型下拉：只列数据里出现过的类型；插件新增类型（channel / thread）也能直接筛。
@@ -590,11 +566,63 @@ function usageKindOptions() {
   ];
 }
 
+// 平台汇总：跟着下面这张表的平台筛选走，只列有数据的平台；一行纯文本，不套卡片。
+function usagePlatformRollup(list) {
+  const byPlatform = new Map();
+  for (const c of list) {
+    const pf = String(c.platform ?? '');
+    if (!pf) continue;
+    const b = c.buckets || {};
+    const row = byPlatform.get(pf) || { platform: pf, cost: 0, hit: 0, miss: 0, out: 0, tokens: 0, turns: 0 };
+    row.cost += Number(c.cost) || 0;
+    row.hit += Number(b.cacheHit) || 0;
+    row.miss += Number(b.cacheMiss) || 0;
+    row.out += Number(b.output) || 0;
+    row.turns += Number(c.turns) || 0;
+    byPlatform.set(pf, row);
+  }
+  const rows = [...byPlatform.values()];
+  for (const row of rows) row.tokens = row.hit + row.miss + row.out;
+  return rows.sort((a, b) => b.cost - a.cost);
+}
+
+function renderUsagePlatformSplit(sym) {
+  const host = document.getElementById('usagePlatformSplit');
+  if (!host) return;
+  const picked = usagePlatformFilter && usagePlatformFilter !== 'all' ? String(usagePlatformFilter) : '';
+  const rows = picked ? usagePlatformTotals.filter((row) => row.platform === picked) : usagePlatformTotals;
+  if (!rows.length) {
+    host.hidden = true;
+    host.textContent = '';
+    return;
+  }
+  // 全部平台时给合计（各平台相加），选定平台时给该平台自己的数字：一行说明，和「逐轮花费」的范围行同一种写法。
+  const sum = { cost: 0, tokens: 0, hit: 0, miss: 0, turns: 0 };
+  for (const row of rows) {
+    sum.cost += row.cost;
+    sum.tokens += row.tokens;
+    sum.hit += row.hit;
+    sum.miss += row.miss;
+    sum.turns += row.turns;
+  }
+  const rate = sum.hit + sum.miss > 0 ? sum.hit / (sum.hit + sum.miss) : null;
+  host.hidden = false;
+  host.textContent = [
+    picked ? platformLabel(picked) : '全部平台',
+    usageMoney(sum.cost, sym),
+    usageNum(sum.tokens) + ' token',
+    '命中 ' + usagePct(rate),
+    usageNum(sum.turns) + ' 轮',
+  ].join(' ｜ ');
+}
+
 function renderUsageConversations(r) {
   const box = document.getElementById('usageConversations');
   const list = r.conversations || [];
   const sym = r.symbol || '¥';
   usageConversationsCache = list;
+  usagePlatformTotals = usagePlatformRollup(list);
+  renderUsagePlatformSplit(sym);
   if (!list.length) {
     box.dataset.usageSig = 'empty';
     box.innerHTML = '<div class="empty-state"><strong>还没有用量记录</strong><p>会话产生一次 LLM 调用后，这里会按会话列出 token 与花费。新账本从桥接重启后开始记账。</p></div>';
@@ -605,7 +633,7 @@ function renderUsageConversations(r) {
     const key = String(c.key ?? '');
     const b = c.buckets || {};
     // 平台与类型是两列独立维度，ID 再单独一列：同一个群号出现在两个平台上不是同一个会话。
-    const name = c.valid
+    const name = c.platform === 'plugin' ? esc(c.id) : c.valid
       ? '<a class="usage-key-link" href="#sessions" data-open-session="' + esc(key) + '">' + esc(c.id) + '</a>'
       : '<span class="meta">' + esc(key) + '</span>';
     return {
@@ -620,7 +648,7 @@ function renderUsageConversations(r) {
         usageNum(b.cacheHit),
         usagePct(usageRate(b)),
         usageNum(b.output),
-        usageMoney(c.cost, sym),
+        usageMoney(c.unpriced && !c.cost ? null : c.cost, sym),
         usageBar(maxCost > 0 ? (Number(c.cost) || 0) / maxCost : 0),
       ],
     };
@@ -652,6 +680,7 @@ function renderUsageConversations(r) {
     const kind = box.querySelector('[data-filter="kind"]');
     usagePlatformFilter = platform ? platform.value : 'all';
     usageKindFilter = kind ? kind.value : 'all';
+    renderUsagePlatformSplit(r.symbol || '¥');
   }));
   const totals = r.totals || {};
   if (Number(totals.unattributedCost) > 0) {
@@ -668,13 +697,10 @@ function renderUsageConversations(r) {
   box.querySelectorAll('[data-open-session]').forEach((link) => link.addEventListener('click', (ev) => {
     ev.preventDefault();
     const key = link.dataset.openSession;
-    setConsolePage('sessions');
-    setTimeout(() => {
-      const input = document.querySelector('[data-sessions-panel="sessions"] [data-table-search]');
-      if (!input) return;
-      input.value = key;
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-    }, 150);
+    if (setConsolePage('sessions') === false) return;
+    void import('../sessions/page.js').then(({focusSession}) => {
+      if (getCurrentPage() === 'sessions') focusSession(key);
+    });
   }));
 }
 
@@ -712,7 +738,10 @@ function renderUsageTurns(r) {
     return {
       attrs: key ? { 'data-filter-key': key } : {},
       cells: [
-        '#' + esc(t.turn),
+        t.usageRef ? '<span title="' + esc(t.usageRef) + '">任务 ' + esc(t.usageRef.slice(-8)) + '</span>' : '#' + esc(t.turn),
+        esc(t.model || '—'),
+        usageNum(t.attempts),
+        t.requestedAt && t.endedAt >= t.requestedAt ? usageNum(t.endedAt - t.requestedAt) + ' ms' : '—',
         esc(usageTime(t.endedAt)),
         usageNum(t.steps),
         usageNum(b.cacheMiss),
@@ -732,11 +761,13 @@ function renderUsageTurns(r) {
   const changed = usageTable(box, {
     sig,
     columns: [
-      { label: '轮次', width: 80 }, { label: '结束时间', width: 190 }, { label: '步数', width: 70 },
+      { label: '轮次 / 任务', width: 145 }, { label: '模型', width: 150 },
+      { label: '重试', width: 70 }, { label: '至末步用时', width: 120 }, { label: '结束时间', width: 190 }, { label: '步数', width: 70 },
       { label: '未命中输入', width: 110 }, { label: '命中输入', width: 110 }, { label: '命中率', width: 80 },
       { label: '输出', width: 90 }, { label: '花费', width: 130 }, { label: '时段', width: 90 },
     ],
     rows,
+    search: { placeholder: '搜索任务短号或模型…' },
     filters: [{ id: 'key', label: '会话', value: key, options: usageKeyFilterOptions(key) }],
     pageSize: 10,
     meta: '共 ' + rowsData.length + ' 轮',
@@ -768,7 +799,7 @@ function renderUsageRecent(r) {
       esc(usagePlatformText(e.platform)),
       usageKindTag(e.kind, e.valid),
       esc(e.valid ? e.id : (e.key || '—')),
-      '#' + usageNum(e.turn),
+      e.usageRef ? esc(e.usageRef.slice(-8)) : '#' + usageNum(e.turn),
       usageNum(e.step),
       usageNum(e.cacheMiss),
       usageNum(e.cacheHit),
@@ -795,10 +826,11 @@ function renderUsageRecent(r) {
 }
 
 // ── 价目匹配状态 ────────────────────────────────────────────────
-// 价目表只在「全局配置 › 行为与模型」的最后一张卡里维护；这里只把结果画在状态行：
-// 默认模型有价 → 显示「每 3 秒自动同步」；没有 → 变灰，提示去补一条。
+// 价目表只在「全局配置 › 行为与模型」的最后一张卡里维护；这里只把结果画在摘要下面那句说明的
+// 第一个分句（#usageMsg）：默认模型有价 → 「每 3 秒自动同步」；没有 → 变灰，提示去补一条。
 function paintPricingStatus(msg, pricing) {
-  if (!pricing || pricing.priced) { setMsg(msg, '每 3 秒自动同步', 'ok'); return; }
+  // 同步说明是摘要下面那句话的第一个分句，和后半段共用一样的灰色（只有缺价/失败才变色）。
+  if (!pricing || pricing.priced) { setMsg(msg, '每 3 秒自动同步'); return; }
   setMsg(msg, pricing.model
     ? `价目表未匹配默认模型「${pricing.model}」 · 点「价目表」补一条`
     : '还没选默认模型 · 点「价目表」配置价目', 'info');
@@ -823,7 +855,6 @@ async function refreshUsage() {
     document.getElementById('metricUsagePerTurn').textContent = usageMoney(t.avgCostPerTurn, sym);
     document.getElementById('metricUsagePerTurnHint').textContent =
       `${usageNum(t.turns)} 轮 ｜ ${usageNum(t.steps)} 步 ｜ 当前${r.nowTier?.tier === 'peak' ? '高峰' : '空闲'}时段`;
-    renderUsagePlatformSplit(t, sym);
     renderUsageConversations(r);
     if (!usageSelectedKey) usageSelectedKey = String((r.conversations || [])[0]?.key ?? '');
     if (usageSelectedKey) refreshUsageTurns();
@@ -935,8 +966,8 @@ export function init() {
     const msg = document.getElementById('usageMsg');
     try {
       const r = await api('/api/tokens/reset', 'POST', {});
-      msg.textContent = r.ok ? '✅ 账本已清空' : ('❌ ' + (r.error || '失败'));
-      msg.className = r.ok ? 'form-actions-status ok' : 'form-actions-status err';
+      if (r.ok) setMsg(msg, '✅ 账本已清空');
+      else setMsg(msg, '❌ ' + (r.error || '失败'), 'err');
     } catch (error) {
       setMsg(msg, '❌ ' + (error?.message || '失败'), 'err');
     }

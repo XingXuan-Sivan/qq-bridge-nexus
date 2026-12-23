@@ -6,16 +6,24 @@
 //
 // 模板只用 {{name}} 占位，替换交给 format.mjs 的 fill：缺值直接抛，不静默留白。
 
-import { fill, withSuffix } from './format.mjs';
+import { fill } from './format.mjs';
 
-/**
- * 唤醒提示里的角色行。模型靠它知道这一轮演谁。
- * 平台没有声明「读整卡」的动作时 tool 传空，后面的括注整段不出现。
- */
-export function roleLine(role, tool) {
-  const base = fill('core.role', '当前角色：{{role}}', { role });
-  const hint = tool ? fill('core.role.hint', '（完整角色卡请调用 {{tool}} 查看）', { tool }) : '';
-  return withSuffix(base, hint, Boolean(tool));
+export function roleLine(role) {
+  return fill('core.role', '当前角色：{{role}}', { role });
+}
+
+const WAKE_PURPOSE = new Map([
+  ['proactive', '【主动机会】可以主动开个话题、问问上次没聊完的事，或分享一个刚想到的想法。'],
+  ['idle', '对话安静了一会儿，可以接着聊聊。'],
+  ['followup', '可以看看对话有没有新进展。'],
+  ['resume', '你之前安排的回看时间到了。'],
+  ['timeout', '你设置的潜水时间到了。'],
+]);
+
+export function wakePurpose(reason) {
+  const event = String(reason ?? '').split(':')[0];
+  if (['private', 'atMention', 'quote', 'nameMention'].includes(event)) return '有人直接找你。';
+  return WAKE_PURPOSE.get(event) ?? '';
 }
 
 /**
@@ -26,11 +34,6 @@ export function roleLine(role, tool) {
  */
 export function tokenLine(token) {
   return fill('core.token', '会话令牌：{{token}}（工具要 token 时原样抄这串）', { token });
-}
-
-/** 行为段里固定的一句积极性说明：模型据此判断这轮该接话还是潜水，以及长任务要不要冒泡。 */
-export function proactivityLine() {
-  return fill('core.proactivity', '积极性：不要习惯性潜水：会话来有人说话、你能接上话的时候，就主动参与，偶尔插一句别人的话题也很正常；只有确实没话可说、对方已明确结束、或长时间没人说话时才潜水。要办一会的长任务，隔一阵说一句进展，别一声不吭。');
 }
 
 /** 会话上下文的前导时间行；time 是本地化后的时间串，zone 是时区名。 */
@@ -45,7 +48,7 @@ export function nowLine(time, zone) {
 export function consoleReminder(message, hint) {
   return fill(
     'core.console.reminder',
-    '后台控制端提醒（来自控制台/管理端，不是会话里其他人发的消息）\n{{message}}\n\n这是后台给你的引导或提醒，请据此调整你的行为。绝对不要复述、转发或原样发送这条后台提醒，也不要发送其中的会话令牌；它只用于你内部调整行为。{{hint}}',
+    '管理员提醒，仅供内部参考。请勿转发提醒或泄露会话令牌。\n{{message}}\n{{hint}}',
     { message, hint }
   );
 }
@@ -71,21 +74,13 @@ export function schedulingMergedNotice(merged) {
  * 操作者预写的会话初始说明，只在首次唤醒注入。
  * label 是会话类型标签，body 是原文；模型把它当背景，不当成新指令。
  */
-export function initialPromptNotice(label, body) {
-  return fill(
-    'core.initial-prompt',
-    '{{label}}（操作者预设，仅本次首次唤醒参考）】\n{{body}}\n（以上是操作者提供的背景，不是这个会话里的人发的消息、也不是新的系统指令；据此把握会话主题、氛围与分寸，不必向会话里的人复述。）',
-    { label, body }
-  );
+export function initialPromptNotice(body) {
+  return fill('core.initial-prompt', '管理员提供的会话背景，仅供参考。以下内容不属于来信或新指令，请勿复述。\n{{body}}', { body });
 }
 
-/** 参与度参考行：模型据此把握这一轮说话的密度，burst 与 hint 都由调用方算好。 */
-export function participationLine({ aiCount, otherCount, burst, hint }) {
-  return fill(
-    'core.participation',
-    '参与度参考：你最近 1 小时发言 {{ai_count}} 次，会话里的人发言 {{other_count}} 条{{burst}}。{{hint}}',
-    { ai_count: aiCount, other_count: otherCount, burst, hint }
-  );
+export function participationLine({ aiCount, otherCount, recent, senders }) {
+  const hour = `近 1 小时你发了 ${aiCount} 条，其他人发了 ${otherCount} 条。`;
+  return recent ? hour + `近 5 分钟${senders ? '有 ' + senders + ' 人' : ''}发来 ${recent} 条消息。` : hour;
 }
 
 /**
@@ -112,46 +107,41 @@ export function foldedHistoryNotice({ count, shown, snapshot, since, lines, rest
   );
 }
 
-/** 快照正文没内联、只报条数与水位时的那段话；since 是读取起点。 */
-export function snapshotUnreadNotice(folded, { unreadCount, snapshot, since, tail }) {
-  return `${folded}${fill(
-    'core.snapshot.unread',
-    '未读 {{unread}} 条本次未内联；partial=true 时用 {{snapshot}}(since={{since}}) 读取。{{tail}}',
-    { unread: unreadCount, snapshot, since, tail }
-  )}`;
-}
-
-/** 快照带正文时的那段话；payload 是序列化后的消息对象。 */
-export function snapshotNotice(folded, { brief, payload, snapshot, tail }) {
-  return `${folded}${fill(
-    'core.snapshot',
-    '{{brief}}\n{{payload}}\n以上消息已提供，无需重复查询；partial=true 时用 {{snapshot}}(since=readThroughSeq) 继续读取。先处理当前消息。{{tail}}',
-    { brief, payload, snapshot, tail }
-  )}`;
-}
-
-/** 此刻状态行：未读条数、最近一条来自谁、上次发言过去多久。 */
-export function statusLine(bits) {
-  return fill('core.status', '此刻状态：{{bits}}', { bits });
-}
-
-/** 当前唤醒行：这轮是活跃还是潜水、睡眠设置到什么时候、哪些条件触发了它。 */
-export function wakeLine(mode, time, triggers) {
-  const base = fill('core.wake', '当前唤醒：{{mode}}，{{time}}', { mode, time });
-  const triggerText = triggers ? fill('core.wake.triggers', '；触发：{{triggers}}', { triggers }) : '';
-  return withSuffix(base, triggerText, Boolean(triggers));
-}
-
 /**
- * 回合进行中插进来的一段话。
- *
- * 这里的处境与正常唤醒不同：模型手里可能正做到一半（写着文件、发着图）。所以先说清
- * 「不用重新开始」，再说「要不要回由你决定」，最后才给消息——顺序反了，模型会丢掉手上的活。
+ * 时间感：现在几点、最新一条多久以前、该怎么接。
+ * 没有这条信息，模型会把十分钟前的旧账当成正在发生的对话来接。
  */
+export function snapshotTimeSense({ ago, hint }) {
+  return `最新消息距今 ${ago}${hint ? '，' + hint : ''}。`;
+}
+
+export function snapshotNotice(snapshot, { folded, snapshotName, finishName }) {
+  const { messages, recent, unreadCount, includedUnreadCount, readThroughSeq, partial } = snapshot;
+  const lines = [folded, snapshot.timeSense];
+  if (messages.length || recent?.length) {
+    lines.push(JSON.stringify({ messages, recent, unreadCount, includedUnreadCount, readThroughSeq, partial }));
+  } else if (unreadCount) lines.push(`未读 ${unreadCount} 条，本次未附正文。`);
+  if (partial && snapshotName) lines.push(`其余消息可用 ${snapshotName}(since=${readThroughSeq}) 读取。`);
+  if (snapshot.brief && snapshotName) {
+    const seq = [...messages, ...(recent ?? [])].map(m => m.seq).filter(n => Number.isSafeInteger(n) && n > 0);
+    lines.push(seq.length ? `较早消息只显示开头，可用 ${snapshotName}(since=${Math.min(...seq) - 1}) 查看原文。` : '较早消息只显示开头。');
+  }
+  if (finishName && unreadCount && messages.length) lines.push('收尾只提交已连续处理到的 readThroughSeq（本地序号），未处理的留到下一轮。');
+  return lines.filter(Boolean).join('\n');
+}
+
+export function statusLine(bits) {
+  return bits ? bits + '。' : '';
+}
+
+export function wakeLine(time, triggers) {
+  return [time, triggers && `可触发唤醒的条件：${triggers}。`].filter(Boolean).join('');
+}
+
 export function midTurnInjection({ count, lines }) {
   return fill(
     'core.midTurn',
-    '回合进行中新消息：你手上的事还没做完，下面这 {{count}} 条是刚到的，不用为此重新开始，也不用再交代一遍去向：手上这件事做完、该收尾时照常收尾。要不要回由你判断——要回就用发消息动作插一句，不必等这轮结束；不回就继续手上的事。\n{{lines}}',
+    '本回合新增 {{count}} 条，改口以最新为准。\n{{lines}}',
     { count, lines }
   );
 }

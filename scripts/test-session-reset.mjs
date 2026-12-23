@@ -1,4 +1,4 @@
-// 会话重置清理序列的回归（docs/spec/COMMAND_REGISTRY.md §9 / src/session/reset.mjs）。
+// 会话重置清理序列的回归（docs/spec/PLUGIN_KERNEL.md 会话章节 / src/session/reset.mjs）。
 //
 // 这个测试的价值在「漏清」：resetSession 以前写在 bridge.js 里，清理项散落在 58 行中，
 // 新增缓存时很容易只清一部分。现在所有要清的桶都由 deps 显式登记，这里逐桶断言，
@@ -29,11 +29,6 @@ function makeHarness(overrides = {}) {
     silentTurns: new Map([[KEY, 1]]),
     exitingSessions: new Set([KEY]),
   };
-  const slang = {
-    windows: new Map([[KEY, []]]),
-    extractionCooldowns: new Map([[KEY, 1]]),
-    submitTimes: new Map([[KEY, 2]]),
-  };
   const wake = {
     pending: new Set([KEY]),
     updated: new Set([KEY]),
@@ -58,9 +53,7 @@ function makeHarness(overrides = {}) {
     },
     social,
     socialV2: { conversations: new Map([[KEY, { turns: 1 }]]) },
-    slang,
     wake,
-    mediaStore: new Map([[KEY, []]]),
     seenForwardIds: new Set([KEY]),
     clearSocialV2Timers: (key) => calls.push(`clearSocialV2Timers:${key}`),
     forgetAgentToken: (key) => calls.push(`forgetAgentToken:${key}`),
@@ -82,7 +75,7 @@ function makeHarness(overrides = {}) {
   };
 
   return {
-    calls, buckets, social, slang, wake, state, deps,
+    calls, buckets, social, wake, state, deps,
     reset: createSessionResetter(deps),
   };
 }
@@ -107,16 +100,12 @@ test('全量清理：所有按键/按旧 sessionId 记账的桶都被清空', as
   for (const [name, map] of Object.entries(h.social)) {
     assert.equal(map.has(KEY), false, `social.${name} 还留着会话`);
   }
-  for (const [name, map] of Object.entries(h.slang)) {
-    assert.equal(map.has(KEY), false, `slang.${name} 还留着会话`);
-  }
   assert.equal(h.wake.pending.has(KEY), false);
   assert.equal(h.wake.updated.has(KEY), false);
   assert.equal(h.wake.markRead.has(KEY), false);
   // 队列桶（queued / queuedHintAt）随 v1 提示词队列删除：单管道只剩 promptQueues，
   // 由 forgetConversationCaches 一并清（见 src/session/reset.mjs:90-92 的注释）。
   assert.equal(h.deps.sessionPromises.has(KEY), false);
-  assert.equal(h.deps.mediaStore.has(KEY), false);
   assert.equal(h.deps.seenForwardIds.has(KEY), false);
   assert.equal(h.deps.socialV2.conversations.has(KEY), false);
 

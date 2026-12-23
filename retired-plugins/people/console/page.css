@@ -1,0 +1,10 @@
+.people-stats { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.people-stats .tag { font-variant-numeric: tabular-nums; }
+.people-person { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.people-person strong { font-weight: 600; color: var(--text); }
+.people-person .meta { margin: 0; }
+.people-notes-form { border-top: 1px solid var(--line); padding-top: var(--space-4); }
+.people-conversations { display: flex; flex-direction: column; gap: var(--space-2); }
+.people-conversation { display: flex; justify-content: space-between; gap: var(--space-3); padding: 6px 0; border-bottom: 1px solid var(--line); }
+.people-conversation:last-child { border-bottom: 0; }
+.people-conversation .meta { margin: 0; }

@@ -26,13 +26,11 @@ export const consolePages = {
   persona: ['人格与角色', '给你的伙伴，一点独特个性。', '选择已有角色，或用自己的语言写下新的性格与表达方式。'],
   plugins: ['插件', '把能力，做成可插拔的一块。', '查看插件加载状态、钩子与最近错误；可启停、重载、安装与卸载。启用状态自动写回配置，启停后重启仍保持。'],
   skills: ['技能', '让 AI 知道，自己会什么。', '查看技能库里的技能：可新增、从仓库安装、启停、查看正文与删除。'],
-  'prompt-blocks': ['注入块', '提示词由哪些块拼成，一处看清。', '按槽位查看每次唤醒的拼装顺序，改开关与字数上限；可按会话预览真实提示词。'],
+  'prompt-blocks': ['提示词结构', '提示词由哪些节点拼成，一处看清。', '按节点查看提示词拼装顺序，改开关与全局设置；可按会话预览真实提示词。'],
   mcp: ['MCP 与工具', '把外部能力，接成标准接口。', '查看桥接内置 MCP 的真实工具清单，并在本页管理外部 MCP；工具参考已并入本页。'],
   commands: ['命令', '桥接命令，一处看清也管得住。', '按注册表查看桥接命令，并逐条调整权限与启用状态；DSH 与 Agent 平台工具由能力预设负责。'],
-  slang: ['黑话词库', '读懂群聊里的，言外之意。', '从候选到确认，让 AI 逐渐熟悉大家的表达习惯。'],
-  memory: ['记忆', '记住该记的，忘掉该忘的。', '选择注入源、管理记忆 provider 预算与本机轻量记忆，查看最近注入与主动回忆，并决定是否把对话写回记忆服务。'],
   scheduler: ['定时任务', '到点的事，交给桥接记着。', '按时区和规则定时发消息，或叫 AI 到点来说；可以发给管理员私聊、白名单好友和群。'],
-  operations: ['调试与运维', '让桥接，始终井然有序。', '测试消息、引导 AI，或维护桥接进程与会话工作区。'],
+  operations: ['日志与运维', '日志与运维', '查看实时日志、按会话回看对话，或执行桥接维护操作。'],
 };
 
 const PAGE_STORAGE_KEY = 'qqb-console-page';
@@ -47,10 +45,51 @@ function hashOf(page, sub = '', tab = '') {
   return '#' + [page, sub, tab].filter(Boolean).join('/');
 }
 
-// 页面片段：每页的 DOM 都在 public/console/pages/<id>/page.html，由路由器按需注入。
-// C7 起 index.html 里只剩空 section —— 不再有「静态页 / 片段页」两种渲染方式。
-// 每页只取一次：并发切页复用同一个 Promise，避免重复注入与重复绑定事件。
+/** 页面片段：每页的 DOM 都在 public/console/pages/<id>/page.html，由路由器按需注入。
+ *  C7 起 index.html 里只剩空 section —— 不再有「静态页 / 片段页」两种渲染方式。
+ *  插件页例外：它由宿主注册（registerConsolePage 的 hydrate），内容整块属于插件自己。
+ *  每页只取一次：并发切页复用同一个 Promise，避免重复注入与重复绑定事件。 */
 const fragmentLoads = new Map();
+
+// 插件页的宿主：不是「片段 + 模块」，而是调用注册时给的回调，把整页内容交给插件。
+const pageHydrators = new Map();
+
+/**
+ * 注册一个由插件（或别的运行时来源）带来的页面。
+ * 侧栏入口、面包屑、标题、URL 都走与内置页完全相同的机制——插件页不是「插件页面」里的一段。
+ * @param {string} id 页面 id，同时是 hash 与 section id
+ * @param {[string, string, string]} meta [栏目名, 大标题, 说明]
+ * @param {(host: HTMLElement) => void | Promise<void>} hydrate 往 section 里挂页面的函数
+ * @returns {boolean} 是否注册成功（id 非法或找不到 main 时返回 false）
+ */
+export function registerConsolePage(id, meta, hydrate) {
+  if (!/^[a-z][a-z0-9-]{1,39}$/.test(String(id))) return false;
+  // 页面片段挂在 main 里、页脚之前；宿主 section 只负责显隐，不参与布局。
+  const main = document.getElementById('mainContent');
+  if (!main) return false;
+  let host = document.getElementById(`section-${id}`);
+  if (!host) {
+    host = document.createElement('section');
+    host.id = `section-${id}`;
+    host.dataset.page = id;
+    host.hidden = true;
+    main.insertBefore(host, main.querySelector(':scope > .page-footer'));
+  }
+  consolePages[id] = meta;
+  if (typeof hydrate === 'function') pageHydrators.set(id, hydrate);
+  return true;
+}
+
+/** 注销一个运行时注册的页面（插件被禁用、卸载或改了清单）。 */
+export function unregisterConsolePage(id) {
+  delete consolePages[id];
+  pageHydrators.delete(id);
+  fragmentLoads.delete(id);
+  pageRoutes.delete(id);
+  pageRefreshers.delete(id);
+  document.getElementById(`section-${id}`)?.remove();
+  document.querySelector(`link[data-page-css="${id}"]`)?.remove();
+}
 
 // 页面进来时要跑的回调：由页面模块注册，路由器只负责触发。
 const pageRefreshers = new Map();
@@ -58,7 +97,9 @@ const pageRefreshers = new Map();
 let searchCloser = () => {};
 
 export function getCurrentPage() { return currentConsolePage; }
-export function onPageRefresh(page, fn) { pageRefreshers.set(page, fn); }
+export function onPageRefresh(page, fn, { onSamePage = true } = {}) {
+  pageRefreshers.set(page, { fn, onSamePage });
+}
 
 // 「切页前」拦截：页面有未保存修改时自己弹确认，返回 false 取消本次切页。
 // 只做同步判断——异步确认（如「保存并离开」）由页面在弹窗回调里再调一次 setConsolePage。
@@ -68,7 +109,7 @@ export function setPageLeaveGuard(fn) { pageLeaveGuard = typeof fn === 'function
 
 // 全局刷新按钮只知道自己被点了，不知道当前页该怎么刷：让页面注册的 refresher 去刷。
 export function refreshCurrentPage() {
-  const fn = pageRefreshers.get(getCurrentPage());
+  const fn = pageRefreshers.get(getCurrentPage())?.fn;
   return typeof fn === 'function' ? fn() : undefined;
 }
 export function setSearchCloser(fn) { searchCloser = typeof fn === 'function' ? fn : () => {}; }
@@ -76,7 +117,10 @@ export function setSearchCloser(fn) { searchCloser = typeof fn === 'function' ? 
 // 导航分组从 DOM 推导，避免「页面表加了一页、面包屑忘了改」这种漂移。
 // 分组标题既可以是直接子元素，也可以在折叠容器（<details>）里：折叠起来不影响归属，
 // 里面的页面照样属于那一组（面包屑与搜索都要认得它们）。
-export const consolePageGroups = (() => {
+// 插件侧栏项是运行时插进 #mainNav 的，插入后调 refreshConsolePageGroups 重算这份表。
+export const consolePageGroups = { groups: [], byPage: {}, firstPageOf: () => 'overview' };
+
+function rebuildConsolePageGroups() {
   const groups = [];
   const byPage = {};
   let current = null;
@@ -89,9 +133,14 @@ export const consolePageGroups = (() => {
       byPage[el.dataset.view] = current.label;
     }
   });
-  const firstPageOf = (label) => groups.find((group) => group.label === label)?.pages[0] ?? 'overview';
-  return { groups, byPage, firstPageOf };
-})();
+  consolePageGroups.groups = groups;
+  consolePageGroups.byPage = byPage;
+  consolePageGroups.firstPageOf = (label) => groups.find((group) => group.label === label)?.pages[0] ?? 'overview';
+}
+
+export function refreshConsolePageGroups() { rebuildConsolePageGroups(); }
+
+rebuildConsolePageGroups();
 
 export function readStoredPage() {
   try { return sessionStorage.getItem(PAGE_STORAGE_KEY); } catch { return null; }
@@ -126,34 +175,40 @@ function hydratePage(page) {
   if (fragmentLoads.has(page)) return fragmentLoads.get(page);
   const host = document.getElementById(`section-${page}`);
   if (!host) return Promise.resolve();
-  const load = (async () => {
-    const response = await fetch(`/console/pages/${page}/page.html`, { cache: 'no-store' });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    host.innerHTML = await response.text();
-    if (!document.querySelector(`link[data-page-css="${page}"]`)) {
-      const link = document.createElement('link');
-      link.rel = 'stylesheet';
-      link.dataset.pageCss = page;
-      link.href = `/console/pages/${page}/page.css`;
-      document.head.appendChild(link);
-    }
-    const module = await import(`/console/pages/${page}/page.js`);
-    module.init?.();
-    // 折叠分组：默认展开第一组，之后按页面记忆用户展开过哪些（跨页一致的体验）。
-    // 必须放在 init() 之后——有些页面的分组是 init() 里渲染出来的。
-    initGroups(host, { pageId: page });
-    hydrateAlerts(host);
-    decorateSelects(host);
-    initDateFields(host);
-    initTimeFields(host);
-    applyPageA11y(host);
-    // 就绪标记：字段由 fields.js 的规格在 init() 里渲染，片段 HTML 到位 ≠ 页面可用。
-    // 浏览器回归（test-console-ui）与深链定位都等这个标记，避免量到「还没渲染」的空壳。
-    host.dataset.pageReady = '1';
-  })().catch((error) => {
-    host.innerHTML = `<div class="meta">页面加载失败：${error?.message || '未知错误'}（刷新重试）</div>`;
-    console.error(`[console] 页面片段加载失败：${page}`, error);
-  });
+  const custom = pageHydrators.get(page);
+  const load = (custom
+    ? Promise.resolve().then(() => custom(host))
+    : (async () => {
+      const response = await fetch(`/console/pages/${page}/page.html`, { cache: 'no-store' });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      host.innerHTML = await response.text();
+      if (!document.querySelector(`link[data-page-css="${page}"]`)) {
+        const link = document.createElement('link');
+        link.rel = 'stylesheet';
+        link.dataset.pageCss = page;
+        link.href = `/console/pages/${page}/page.css`;
+        document.head.appendChild(link);
+      }
+      const module = await import(`/console/pages/${page}/page.js`);
+      module.init?.();
+    })())
+    .then(() => {
+      // 折叠分组：默认展开第一组，之后按页面记忆用户展开过哪些（跨页一致的体验）。
+      // 必须放在 init() 之后——有些页面的分组是 init() 里渲染出来的。
+      initGroups(host, { pageId: page });
+      hydrateAlerts(host);
+      decorateSelects(host);
+      initDateFields(host);
+      initTimeFields(host);
+      applyPageA11y(host);
+      // 就绪标记：字段由 fields.js 的规格在 init() 里渲染，片段 HTML 到位 ≠ 页面可用。
+      // 浏览器回归（test-console-ui）与深链定位都等这个标记，避免量到「还没渲染」的空壳。
+      host.dataset.pageReady = '1';
+    })
+    .catch((error) => {
+      host.innerHTML = `<div class="meta">页面加载失败：${error?.message || '未知错误'}（刷新重试）</div>`;
+      console.error(`[console] 页面片段加载失败：${page}`, error);
+    });
   fragmentLoads.set(page, load);
   return load;
 }
@@ -209,8 +264,11 @@ export function setConsolePage(page, { updateHash = true, focus = false, target 
   // 导航按钮走的是 pushState，不会触发 hashchange/popstate；挂在 body 上的浮动组件
   // （如右下角操作组）只能靠这个事件知道自己该不该显示，否则会跨页残留。
   document.dispatchEvent(new CustomEvent('console:page-change', { detail: { page, sub: currentSub, tab: currentTab, from: previousPage, fromSub: previousSub } }));
+  // 导航高亮按 data-view 对齐当前页；data-sub 只用于「一页多入口」的内置页（如平台详情按 agent 分），
+  // 插件页是各自独立的页面 id，不靠 sub 区分。
   document.querySelectorAll('#mainNav [data-view]').forEach((button) => {
-    const selected = button.dataset.view === page;
+    const sameSub = !button.dataset.sub || button.dataset.sub === currentSub;
+    const selected = button.dataset.view === page && sameSub;
     button.classList.toggle('active', selected);
     if (selected) button.setAttribute('aria-current', 'page');
     else button.removeAttribute('aria-current');
@@ -222,8 +280,10 @@ export function setConsolePage(page, { updateHash = true, focus = false, target 
   if (updateHash && location.hash !== hashOf(page, currentSub, currentTab)) history.pushState({}, '', hashOf(page, currentSub, currentTab));
   searchCloser();
   // 页面自己的刷新节奏（语音库按需探测、人格页重读、插件/技能/MCP 重新拉取等）都由页面注册。
-  const refreshPage = pageRefreshers.get(page);
-  if (refreshPage) setTimeout(() => { try { refreshPage(); } catch { /* 页面自己的错误自己记 */ } }, 0);
+  const refresher = pageRefreshers.get(page);
+  if (refresher && (page !== previousPage || refresher.onSamePage)) {
+    setTimeout(() => { try { refresher.fn(); } catch { /* 页面自己的错误自己记 */ } }, 0);
+  }
   if (focus) {
     document.getElementById('mainContent').focus({ preventScroll: true });
     const targetId = target || 'mainContent';
@@ -231,7 +291,19 @@ export function setConsolePage(page, { updateHash = true, focus = false, target 
     // 等片段就绪（此时 applyRoute 注册的回调已先执行，标签已切好）再滚，
     // 否则量到的是一个 hidden 容器，scrollIntoView 什么也不会做。
     void hydratePage(page).then(() => {
-      requestAnimationFrame(() => document.getElementById(targetId)?.scrollIntoView({ block: 'start', behavior: 'instant' }));
+      // 入场动画与分段里的异步挂载都会在之后改变高度：滚一次就停会落在错误的位置，
+      // 所以滚完再看一次，偏了就重滚，最多四次（约 0.5 秒）。
+      const settle = (attempt = 0) => {
+        const el = document.getElementById(targetId);
+        if (!el) return;
+        const surface = document.getElementById('mainContent');
+        const offset = el.getBoundingClientRect().top - (surface?.getBoundingClientRect().top ?? 0);
+        if (Math.abs(offset) >= 4 && attempt < 4) {
+          el.scrollIntoView({ block: 'start', behavior: 'instant' });
+          requestAnimationFrame(() => setTimeout(() => settle(attempt + 1), 120));
+        }
+      };
+      requestAnimationFrame(() => settle());
     });
   }
   return true;
@@ -262,12 +334,15 @@ export function parsePageHash(hash) {
 function restoreInitialPage() {
   // 旧书签（#reference、#behavior）先归一，再按现行页面表判定，不当成无效页面。
   const route = parsePageHash(location.hash);
+  // 下面 replaceState 会把 hash 改写成合法值，所以「进来时带没带 hash」要先记下来，
+  // 否则冷启动（无 hash）也会误报「没有这个页面」。
+  const hadHash = location.hash.length > 1;
   const storedPage = readStoredPage();
   const initialPage = route.page || (Object.hasOwn(consolePages, storedPage ?? '') ? storedPage : 'overview');
   const initialHash = hashOf(initialPage, route.sub, route.tab);
   setConsolePage(initialPage, { updateHash: false, sub: route.sub, tab: route.tab });
   if (location.hash !== initialHash) history.replaceState({}, '', initialHash);
-  if (location.hash.length > 1 && !route.page) showConsoleToast('没有这个页面，已回到上次停留的位置');
+  if (hadHash && !route.page) showConsoleToast('没有这个页面，已回到上次停留的位置');
 }
 
 /** 绑定导航、hash、popstate 与首屏恢复；入口脚本在所有页面模块加载后调一次。 */
@@ -280,6 +355,7 @@ export function initRouter() {
     setConsolePage(button.dataset.view, {
       focus: true,
       target: button.dataset.target,
+      sub: button.dataset.sub || '',
       tab: button.dataset.pageTab || '',
     });
   });

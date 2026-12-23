@@ -37,6 +37,8 @@
             name: '@deepseek-ai/dsh-tool-todo'
             config:
               allowParallelInProgress: true
+          - id: nexus-plugin-actions
+            name: qq-agent-presets/plugin-actions.mjs
           - id: qq-tool-restrict
             name: qq-agent-presets/qq-tool-restrict.mjs
           - id: qq-approval-gate

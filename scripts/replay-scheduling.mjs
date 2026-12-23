@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 调度台账重放：把 state/scheduling.jsonl 按会话拼回时间线，核对「计划唤醒 → 真的开回合」是否闭合。
+// 调度台账重放：把 state/logs/nexus/ 按会话拼回时间线，核对「计划唤醒 → 真的开回合」是否闭合。
 // 用法：
 //   node scripts/replay-scheduling.mjs                # 全部会话汇总
 //   node scripts/replay-scheduling.mjs --key qq:group:123
@@ -8,11 +8,13 @@
 //   node scripts/replay-scheduling.mjs --strict       # 有未闭合的 plan 就 exit 1（CI 用）
 //   node scripts/replay-scheduling.mjs --json
 import fs from 'node:fs';
+import { logRef } from '../src/observability/runtime-logs.mjs';
+import { readEvents } from '../src/observability/log-store.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const LEDGER = path.join(ROOT, 'state', 'scheduling.jsonl');
+const LEDGER = path.join(ROOT, 'state', 'logs');
 const CLOSE_MS = 120_000;
 
 const argv = process.argv.slice(2);
@@ -31,6 +33,7 @@ for (let i = 0; i < argv.length; i += 1) {
 }
 
 function readLedger(file) {
+  if (file === LEDGER) return readEvents(file,'scheduling');
   if (!fs.existsSync(file)) return [];
   const out = [];
   const text = fs.readFileSync(file, 'utf8');
@@ -51,12 +54,13 @@ const OPENING = new Set(['open', 'turn_start']);
 // `--since/--until` 用来只回放一个窗口（比如切到 social-v1 的那几个小时）：
 // 台账是追加写的，整本一起算会把之前形态的数据掺进来，密度就被稀释了。
 const inWindow = (row) => {
-  const at = Number(row.at) || 0;
+  const at = Number(row.at) || Date.parse(row.at) || 0;
   if (opt.since && at < opt.since) return false;
   if (opt.until && at > opt.until) return false;
   return true;
 };
-const rows = readLedger(opt.ledger).filter((r) => inWindow(r) && (!opt.key || r.key === opt.key));
+const selectedKey = opt.key && opt.ledger===LEDGER && !/^[a-f0-9]{12}$/.test(opt.key) ? logRef(opt.key) : opt.key;
+const rows = readLedger(opt.ledger).filter((r) => inWindow(r) && (!selectedKey || r.key === selectedKey));
 
 const byKey = new Map();
 for (const row of rows) {

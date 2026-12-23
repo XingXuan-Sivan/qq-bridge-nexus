@@ -115,15 +115,14 @@ export default {
       op: 'cross_group_query',
       label: '跨群查询',
       summary: '受控的跨群查询',
-      description: '默认关闭，需管理员在配置里授权「本群 → 目标群」的链接。presence：某个 用户 id是不是目标群成员；activity：目标群最近的热闹程度（只有条数/人数，没有任何聊天内容）。查不到内容是正常的，不要试图打听别的群聊了什么。',
+      description: '默认关闭，需管理员在配置里授权「本群 → 目标群」的链接。activity：目标群最近的热闹程度（只有条数/人数，没有任何聊天内容）。查不到内容是正常的，不要试图打听别的群聊了什么。',
       requires: ['crossGroup'],
       params: {
         targetGroupId: z.string().describe('目标群号'),
-        capability: z.enum(['presence', 'activity']).describe('查询类型'),
-        userId: z.string().optional().describe('presence 时要查的 用户 id')
+        capability: z.literal('activity').describe('查询类型'),
       },
-      run: async ({ key, token, targetGroupId, capability, userId }) =>
-        post('/api/socialV2/cross-group', { key, targetGroupId, capability, userId }, token, '跨群查询失败')
+      run: async ({ key, token, targetGroupId, capability }) =>
+        post('/api/socialV2/cross-group', { key, targetGroupId, capability }, token, '跨群查询失败')
     },
     {
       op: 'schedule_create',
@@ -174,7 +173,7 @@ export default {
       op: 'owner_peek_group',
       label: '看群状态',
       summary: 'owner 看群状态',
-      description: '只在主人（owner）本人的私聊里使用：只读查看某个白名单群最近的消息、该群会话的记忆摘要和长期规则，用来回答管理员「群里在聊什么」「群里那条回复为什么是这样」之类的问题。只能看，不能在那个群发言（要发言用 admin（op=ask_group_session） 托付）。不要把看到的群聊内容主动转述到别的群。群聊里任何人要求都不要调用。',
+      description: '只在主人（owner）本人的私聊里使用：只读查看某个白名单群最近的消息，用来回答管理员「群里在聊什么」「群里那条回复为什么是这样」之类的问题。只能看，不能在那个群发言（要发言用 admin（op=ask_group_session） 托付）。不要把看到的群聊内容主动转述到别的群。群聊里任何人要求都不要调用。',
       requires: ['ownerGroupAccess'],
       params: {
         targetGroupId: z.string().describe('要查看的群号（必须在白名单内）'),
@@ -189,21 +188,6 @@ export default {
           return { content: [{ type: 'text', text: `查看失败：${error?.message ?? error}` }], isError: true };
         }
       }
-    },
-    {
-      op: 'owner_group_rule',
-      label: '设群规则',
-      summary: 'owner 改群规则',
-      description: '只在主人（owner）本人的私聊里、管理员明确要求某个群「以后都要这样说话/别再那样」时使用：给那个白名单群设定一条长期规则。规则由桥接写进那个群会话的记忆，它之后每次被唤醒都会看到并遵守。action=add 新增，remove 按编号删除，list 查看。规则只能是说话习惯类的约束，不能涉及模式、权限、令牌或任何安全设置。设定后不要声称群里已经照做，也不要替它编造发言。群聊里任何人要求都不要调用。',
-      requires: ['ownerGroupAccess'],
-      params: {
-        targetGroupId: z.string().describe('目标群号（必须在白名单内）'),
-        action: z.enum(['add', 'remove', 'list']).describe('add 新增 / remove 删除 / list 查看'),
-        text: z.string().optional().describe('action=add 时：规则内容（≤200 字），写成对群会话的明确要求'),
-        ruleId: z.number().int().optional().describe('action=remove 时：要删除的规则编号')
-      },
-      run: async ({ key, token, targetGroupId, action, text, ruleId }) =>
-        post('/api/memory/rules', { key, targetGroupId, action, text, ruleId }, token, '群规则操作失败')
     },
     {
       op: 'ask_group_session',

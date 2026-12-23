@@ -6,10 +6,10 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { ensureMediaRoots, createArtifactStore } from '../src/media/artifact.mjs';
-import { framesTransformer } from '../src/media/transformers/frames.mjs';
+import { framesTransformer } from '../builtin-plugins/media-av/frames.mjs';
 import { deriveMedia } from '../src/media/derive.mjs';
 
-const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01]);
+const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0xff, 0xd9]);
 
 async function tempStore(options = {}) {
   const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'nexus-media-derive-'));
@@ -36,22 +36,24 @@ async function exists(target) {
   }
 }
 
-/** 假 ffmpeg：把输出路径（最后一个参数）写成一张 JPEG。 */
+/** 假 ffmpeg：从标准输出返回连续的 JPEG。 */
 function fakeExec() {
   const calls = [];
   const exec = async (file, args) => {
     calls.push({ file, args });
     const target = args[args.length - 1];
-    await fsp.writeFile(target, JPEG);
+    if (file.includes('ffprobe')) return { stdout: JSON.stringify({ streams: [{ codec_type: 'video', duration: 24 }] }) };
+    assert.equal(target, 'pipe:1');
+    return { stdout: Buffer.concat(Array(6).fill(JPEG)) };
   };
   return { exec, calls };
 }
 
-test('抽帧：按 ffmpeg 执行次数产出 6 张，命名与落点都在工件自己的目录', async () => {
+test('抽帧：一次探测和一次解码产出 6 张，临时文件随处理结束清除', async () => {
   const store = await tempStore();
   const saved = await seedVideo(store);
   const { exec, calls } = fakeExec();
-  const frames = framesTransformer({ ffmpegPath: () => 'ffmpeg', exec });
+  const frames = framesTransformer({ tools: () => ({ ffmpeg: 'ffmpeg', ffprobe: 'ffprobe' }), exec });
 
   const result = await frames.run({
     artifact: saved,
@@ -64,19 +66,19 @@ test('抽帧：按 ffmpeg 执行次数产出 6 张，命名与落点都在工件
   assert.deepEqual(result.images.map((item) => item.name), [
     'frame-01.jpg', 'frame-02.jpg', 'frame-03.jpg', 'frame-04.jpg', 'frame-05.jpg', 'frame-06.jpg',
   ]);
-  assert.equal(calls.length, 6);
-  assert.ok(calls[0].args.includes('-vf'));
-  assert.ok(calls[0].args.some((arg) => String(arg).startsWith('scale=1280:')));
+  assert.equal(calls.length, 2);
+  assert.ok(calls[1].args.includes('-vf'));
+  assert.ok(calls[1].args.some((arg) => String(arg).includes('scale=1280:')));
   // transformer 只回字节，落盘由 deriveMedia 负责：这里不该有派生目录。
   assert.equal(await exists(store.derivedDir(saved.id)), false);
 });
 
-test('抽帧：时长未知时只抽一帧；单帧失败回原因而不是抛异常', async () => {
+test('抽帧：探测失败返回原因', async () => {
   const store = await tempStore();
   const saved = await seedVideo(store, 0);
   let attempts = 0;
   const frames = framesTransformer({
-    ffmpegPath: () => 'ffmpeg',
+    tools: () => ({ ffmpeg: 'ffmpeg', ffprobe: 'ffprobe' }),
     exec: async () => { attempts += 1; throw new Error('boom'); },
   });
   const result = await frames.run({
@@ -85,16 +87,12 @@ test('抽帧：时长未知时只抽一帧；单帧失败回原因而不是抛�
     config: { count: 6 },
     store,
   });
-  assert.equal(attempts, 1, '时长未知时只尝试一帧');
-  assert.match(result.error, /抽帧失败/);
+  assert.equal(attempts, 1, '探测失败无需开始解码');
+  assert.match(result.error, /视频探测失败/);
 });
 
-test('抽帧：没配路径时探测 PATH，找不到就不可用', async () => {
-  const missing = framesTransformer({ detect: async () => false });
-  assert.equal(await missing.available(), false);
-
-  const configured = framesTransformer({ ffmpegPath: () => 'C:/tools/ffmpeg.exe', detect: async () => { throw new Error('不该探测'); } });
-  assert.equal(await configured.available(), true);
+test('工具尚未就绪时不参与抽帧', () => {
+  assert.equal(framesTransformer({ tools: () => null }).available(), false);
 });
 
 test('deriveMedia：图片派生写进 derived，并回可投递的路径与字节', async () => {
@@ -150,4 +148,16 @@ test('deriveMedia：没有处理器、处理器报错、没有产出都回原因
     store,
   });
   assert.match(nothing.reason, /没有产出/);
+});
+
+test('抽帧管道拒绝残缺画面，权限错误不泄露临时路径', async () => {
+  const probe = JSON.stringify({ streams: [{ codec_type: 'video', duration: 10 }] });
+  const run = output => framesTransformer({
+    tools: () => ({ ffmpeg: 'ffmpeg', ffprobe: 'ffprobe' }),
+    exec: async file => file === 'ffprobe' ? { stdout: probe } : output(),
+  }).run({ materialized: { path: '/unused.mp4' }, selection: { atMs: 3000 } });
+  assert.match((await run(() => ({ stdout: JPEG.subarray(0, -1) }))).error, /抽帧失败/);
+  const denied = await run(() => { throw Object.assign(new Error('private'), { stderr: 'private: Permission denied' }); });
+  assert.match(denied.error, /权限/);
+  assert.doesNotMatch(denied.error, /private/);
 });

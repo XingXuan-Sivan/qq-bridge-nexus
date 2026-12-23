@@ -1,0 +1,737 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Soulkit 记忆</title>
+  <!-- 主题由父页面写入 data-theme；theme-boot 只在直接打开这一页时兜底。 -->
+  <script src="/console/js/theme-boot.js"></script>
+  <link rel="stylesheet" href="/console/css/tokens.css">
+  <link rel="stylesheet" href="/console/css/base.css">
+  <link rel="stylesheet" href="/console/css/layout.css">
+  <link rel="stylesheet" href="/console/css/grid.css">
+  <link rel="stylesheet" href="/console/css/utilities.css">
+  <link rel="stylesheet" href="/console/components/card/card.css">
+  <link rel="stylesheet" href="/console/components/modal/modal.css">
+  <link rel="stylesheet" href="/console/components/message-box/message-box.css">
+  <link rel="stylesheet" href="/console/components/form/form.css">
+  <link rel="stylesheet" href="/console/components/markdown/markdown.css">
+  <link rel="stylesheet" href="/console/components/code-editor/code-editor.css">
+  <script src="/console/components/markdown/vendor/markdown.js"></script>
+  <script src="/console/components/code-editor/vendor/codemirror.js"></script>
+  <link rel="stylesheet" href="/console/components/tag/tag.css">
+  <link rel="stylesheet" href="/console/components/search-box/search-box.css">
+  <link rel="stylesheet" href="/console/components/table/table.css">
+  <link rel="stylesheet" href="/console/components/select/select.css">
+  <link rel="stylesheet" href="/console/components/tabs/tabs.css">
+  <style>
+    #library { container-type:inline-size; overflow-wrap:anywhere; }
+    #library [hidden] { display:none!important; }
+    #library .meta, #picker, .tools { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+    #library .select-wrap { width:min(100%, 160px); }
+    #library select { width:100%; }
+    #library .tabs { overflow-x:auto; margin-top:0; }
+    #library .tabs-tab { flex-shrink:0; }
+    #library label { margin:0; }
+    #library [data-pane] { margin-top:16px; }
+    #library code { white-space:normal; overflow-wrap:anywhere; }
+    #homePicker, #folder, #reader header { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+    #homePicker:empty, #folder:empty { display:none; }
+    #library .row { flex-wrap:wrap; gap:6px; }
+    #library .table-toolbar #picker { gap:8px; }
+    #library .table-toolbar-side #service { margin:0; }
+    #library #folder code { min-width:0; }
+    @container (max-width: 560px) {
+      #overview :is(td,th):nth-child(3) { display:none; }
+      #overview :is(td,th):nth-child(2) { width:23%; }
+      #overview :is(td,th):last-child { width:29%; }
+    }
+    #library #picker .select-wrap { width:clamp(110px,32cqw,160px); }
+    #library #service { margin:0 0 0 auto; }
+    #library #folder { margin:14px 0; }
+    #reader summary { cursor:pointer; }
+    #folder code { user-select:all; }
+    #overview { display:block; min-width:0; }
+    #overview .table-toolbar { width:100%; }
+    #reader { background:var(--surface); border-radius:12px; border:1px solid var(--border);
+      padding:16px; max-height:490px; overflow:auto; overscroll-behavior:contain; margin-bottom:14px; }
+    #reader h3 { margin:0; flex:1; min-width:120px; }
+    #reader .body { line-height:1.8; margin:14px 0; user-select:text; }
+    #reader .related { display:flex; flex-wrap:wrap; gap:6px; margin-top:10px; border-top:1px solid var(--border); padding-top:12px; }
+    #reader .related .btn { white-space:normal; height:auto; min-height:var(--control-h-sm,32px); padding-block:5px; max-width:100%; overflow-wrap:anywhere; }
+    #scene #reader { position:absolute; z-index:1; top:80px; right:12px; max-height:calc(100% - 136px);
+      width:min(390px, calc(100% - 24px)); box-shadow:0 10px 28px #0002; }
+    #scene:has(#appearance:not([hidden])) #reader { visibility:hidden; }
+    #appearance summary { cursor:pointer; font-weight:600; }
+    #appearance details + details { margin-top:12px; padding-top:10px; border-top:1px solid var(--border); }
+    #appearance label { display:block; padding-top:10px; }
+    #appearance output { float:right; font-variant-numeric:tabular-nums; }
+    #appearance input { display:block; accent-color:var(--accent); margin:5px 0 0; }
+    #graph canvas:focus-visible { outline-offset:-3px; }
+    #library .meta { margin:10px 0; }
+    #scene { position:relative; isolation:isolate; height:520px; overscroll-behavior:contain;
+      border-radius:12px; background:var(--surface-sunken); overflow:hidden; }
+    #scene:fullscreen { height:100%!important; background:var(--surface); border-radius:0; }
+    #graph, #graph canvas { display:block; height:100%; width:100%; }
+    #graph canvas { touch-action:none; cursor:grab; overscroll-behavior:contain; }
+    #graph canvas:active { cursor:grabbing; }
+    #scene #picker, .tools, #library #graph > .meta, #appearance, #empty {
+      position:absolute; padding:6px; margin:0; background:var(--surface); border:1px solid var(--border); border-radius:12px; }
+    #scene #picker { top:12px; left:12px; z-index:2; flex-wrap:nowrap; }
+    .tools { top:12px; right:12px; gap:4px; max-width:calc(100% - 24px); }
+    .tools input { width:clamp(100px,16cqw,230px); min-width:0; }
+    #appearance { top:76px; right:12px; width:min(260px,90%); max-height:calc(100% - 90px); overflow:auto;
+      overscroll-behavior:contain; padding:16px; z-index:1; }
+    #appearance input { width:100%; }
+    #library #graph > .meta { bottom:12px; left:12px; max-width:calc(100% - 24px); padding:6px 12px; pointer-events:none; }
+    #empty { top:50%; left:50%; transform:translate(-50%,-50%); padding:12px; }
+    #toolToggle { display:none; }
+    @container (max-width: 800px) {
+      #scene #picker { top:6px; left:6px; }
+      #toolToggle { display:block; position:absolute; right:6px; top:12px; }
+      #toolToggle[aria-expanded="false"] ~ .tools, #toolToggle[aria-expanded="false"] ~ #appearance { display:none; }
+      #scene #reader { top:auto; bottom:0; right:0; margin:0; width:100%; max-height:44%; }
+      #scene:has(#toolToggle[aria-expanded="true"]) #reader { visibility:hidden; }
+      .tools { top:70px; left:6px; right:auto; max-width:calc(100% - 12px); }
+      #appearance { top:140px; max-height:calc(100% - 148px); }
+      #scene .btn { padding-inline:8px; }
+      #scene [data-detail] { display:none; }
+    }
+    @container (max-width: 430px) {
+      #library .tabs { gap:0; }
+      #library .tabs-tab { padding-inline:clamp(4px,2cqw,9px); }
+      .tools input { flex:1 0 100%; }
+      #appearance { top:188px; max-height:calc(100% - 196px); }
+      #library #scene #picker .select-wrap { width:clamp(76px,32cqw,120px); }
+      #library #service { margin-left:0; }
+      #overview td, #overview th { padding-inline:6px; }
+      #overview .btn { padding-inline:7px; }
+    }
+  </style>
+</head>
+<body class="console-embed">
+  <div class="page" data-page="soulkit-memory">
+    <div class="stack-page" id="roleCards"></div>
+  </div>
+  <script type="module">
+    import { api } from '/console/js/api.js';
+    import { esc } from '/console/js/ui.js';
+    import { cardHtml } from '/console/components/card/card.js';
+    import { modalHtml, openModal, wireModal } from '/console/components/modal/modal.js';
+    import { createForm, numberField, readonlyField, selectField, switchField } from '/console/components/form/form.js';
+    import { alertBox, confirmBox } from '/console/components/message-box/message-box.js';
+    import { renderMarkdown } from '/console/components/markdown/markdown.js';
+    import { mountCodeEditor } from '/console/components/code-editor/code-editor.js';
+    import { tag } from '/console/components/tag/tag.js';
+    import { dataTableHtml, initDataTables } from '/console/components/table/table.js';
+
+    import { tabsHtml, initTabs } from '/console/components/tabs/tabs.js';
+    import { mountGraph } from './graph.js';
+    import { initSelects } from '/console/components/select/select.js';
+    const byId = id => document.getElementById(id);
+    const host = document.getElementById('roleCards');
+    const tabs = tabsHtml({ label: '记忆管理', items: [
+      { id: 'home', label: '记忆库' }, { id: 'roles', label: '角色管理' }, { id: 'graph', label: '记忆图谱' },
+    ] });
+    host.innerHTML = cardHtml({ body: `<div id="library">
+      ${tabs}
+      <section data-pane="home">
+        <div class="meta"><button class="btn small" id="organize" disabled>整理设置</button>
+          <span id="organization" role="status"></span><span id="reminder" role="status"></span></div>
+        <div id="folder" class="meta"></div>
+        <div id="homePicker"><div id="picker">
+          <button class="btn" id="refresh">刷新</button><select aria-label="当前角色" id="owner" disabled></select>
+        </div><span class="table-toolbar-meta" role="status" id="service">正在读取…</span></div>
+        <div id="overview"></div>
+      </section>
+      <section data-pane="roles" hidden><div id="mapping"></div></section>
+      <section data-pane="graph" id="scene" hidden>
+        <div id="graph"></div><div id="empty" role="status">正在读取…</div>
+        <aside hidden id="reader" aria-label="卡片内容"></aside>
+      </section>
+    </div>` });
+    const scene = byId('scene');
+    function fitScene() {
+      if (scene.hidden || document.fullscreenElement) return;
+      let available = innerHeight;
+      try {
+        if (window.frameElement) available = parent.innerHeight - Math.max(0, window.frameElement.getBoundingClientRect().top);
+      } catch { /* Standalone preview */ }
+      const height = Math.max(380, Math.floor(available - scene.getBoundingClientRect().top - 36));
+      scene.style.height = height + 'px';
+    }
+    const navigation = initTabs(host.querySelector('.tabs'), { panels: host, panelAttr: 'data-pane', onChange(id) {
+      (id === 'graph' ? scene : byId('overview').querySelector('.table-toolbar-main') || byId('homePicker')).prepend(byId('picker'));
+      requestAnimationFrame(fitScene);
+    } });
+    window.addEventListener('resize', fitScene);
+    document.addEventListener('fullscreenchange', fitScene);
+    try {
+      if (window.frameElement) {
+        const viewport = new ResizeObserver(fitScene);
+        viewport.observe(parent.document.documentElement);
+        window.addEventListener('pagehide', () => viewport.disconnect(), { once:true });
+      }
+    } catch { /* Standalone preview */ }
+
+    const refresh = byId('refresh');
+    const organize = byId('organize');
+    let organization, internal, statusTimer, nextReminder = 0;
+    async function checkReminder(state) {
+      const place = byId('reminder');
+      const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      let message = '今日费用未知';
+      try {
+        const ledger = await api('/api/tokens/turns?key=plugin%3Adirect%3Asoulkit-memory.organize&limit=1000');
+        const today = new Date().toDateString();
+        const rows = ledger.turns.filter(row => row.usageRef && new Date(row.requestedAt).toDateString()===today);
+        const priced = rows.filter(row => row.counted && !row.unpriced && Number.isFinite(row.cost));
+        const cost = priced.reduce((sum,row)=>sum+row.cost,0);
+        if (ledger.currency && priced.length) {
+          const reached = cost >= state.reminder;
+          message = (reached ? '达到提醒金额 · ' : '') + '今日已计价 ' + cost.toLocaleString(undefined,{maximumFractionDigits:6}) +
+            ' ' + ledger.currency + (priced.length<rows.length || ledger.turnTotal>ledger.turns.length ? ' · 仅部分用量' : '');
+        }
+      } catch { /* Absent or unpriced records do not mean zero cost. */ }
+      if (organization === state) place.textContent = message + '（' + zone + '）';
+    }
+    function showOrganization(state) {
+      clearTimeout(statusTimer);
+      organization = state;
+      organize.disabled = !state;
+      byId('organization').textContent = [state?.message,state?.shortId,
+        state?.reviewTotal ? '待核对 '+state.reviewTotal+' 项' : ''].filter(Boolean).join(' · ');
+      if (!state?.enabled || state.executor === '服务自行整理' || !state.reminder) byId('reminder').textContent = '';
+      else if (Date.now() >= nextReminder) {
+        nextReminder = Date.now() + 60000;
+        void checkReminder(state);
+      }
+      if (state?.enabled && state.executor !== '服务自行整理') statusTimer = setTimeout(async () => {
+        let latest;
+        try { if (!document.hidden) latest = await api('/plugin-api/soulkit-memory/organization'); } catch {}
+        if (organization === state) showOrganization(latest?.message ? latest : state);
+      },5000);
+    }
+    window.addEventListener('pagehide',()=>clearTimeout(statusTimer),{once:true});
+    let mappings = [];
+    let startupTimer;
+    const labels = {
+      current: ['与上次同步一致', 'success'], changed: ['本地已编辑', 'warning'],
+      disabled: ['仅映射身份', 'default'], missing: ['未关联或已删除', 'warning'], failed: ['同步失败', 'danger'],
+    };
+
+    const owner = byId('owner');
+    const graph = byId('graph');
+    const names = { memory: '记忆', dialogue: '对话', event: '事件', person: '人物', relationship: '关系',
+      impact: '影响', influence: '影响', open_loop: '未了之事', journal: '日记', diary: '日记' };
+    const reader = byId('reader');
+    let view, snapshot, neighbors, summary = '';
+    let generation = 0, requestId = 0;
+    initSelects();
+
+    function clearReader() {
+      requestId++;
+      reader.hidden = true;
+      reader.replaceChildren();
+    }
+    function closeReader() {
+      clearReader();
+      view?.select(null);
+    }
+    function locate(index) {
+      navigation.select('graph');
+      view?.select(index, true);
+    }
+    function choose(index) {
+      if (index === null) return clearReader();
+      const card = snapshot.nodes[index];
+      const role = snapshot.role;
+      const id = ++requestId;
+      const related = [...neighbors[index]];
+      reader.hidden = false;
+      reader.innerHTML = `<header>
+        <h3>${esc(card.title)}</h3>
+        <button class="btn small" data-close aria-label="关闭卡片">关闭</button>
+        </header><div class="meta" data-info>${tag(names[card.type] || card.type)}</div>
+        <div class="body" role="status">正在读取…</div>
+        ${related.length ? `<details ${related.length <= 8 ? 'open' : ''}><summary>关联卡片 · ${related.length}</summary><div class="related">${related.map(i =>
+          `<button class="btn small" data-card="${i}">${esc(snapshot.nodes[i].title)}</button>`).join('')}</div></details>` : ''}`;
+      reader.scrollTop = 0;
+      reader.querySelector('[data-close]').onclick = closeReader;
+      const body = reader.querySelector('.body');
+      if (!card.ref) { body.textContent = '当前服务未提供卡片正文。'; return; }
+      api('/plugin-api/soulkit-memory/graph', 'POST', { role, node:card.ref }).then(result => {
+        if (id !== requestId) return;
+        if (result?.role !== role || result.ref !== card.ref || typeof result.card?.body !== 'string') {
+          body.textContent = result?.error || '卡片已变更，请刷新记忆库。';
+          return;
+        }
+        const { occurred_at, recorded_at, tags } = result.card;
+        const time = occurred_at || recorded_at;
+        const info = reader.querySelector('[data-info]');
+        if (time) info.append(new Date(time).toLocaleString());
+        if (Array.isArray(tags)) info.append(...tags.map(t => ' #' + t));
+        return markdown(body, result.card.body);
+      }).catch(() => {
+        if (id === requestId) body.textContent = '卡片暂不可用，请刷新记忆库。';
+      });
+    }
+    reader.addEventListener('click', event => {
+      const link = event.target.closest('.related [data-card]');
+      if (!link || link.closest('.body')) return;
+      const index = Number(link.dataset.card);
+      view?.select(index, true);
+      choose(index);
+    });
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && !reader.hidden && navigation.current() !== 'roles') closeReader();
+    });
+
+    function slider(id, label, min, max, step, value) {
+      return `<label>${label}<output>${value}</output>
+        <input type="range" data-${id} min="${min}" max="${max}" step="${step}" value="${value}"></label>`;
+    }
+    function draw(data, filters = {}) {
+      const { nodes, edges, counts } = data;
+      snapshot = data;
+      neighbors = nodes.map(() => new Set());
+      for (const { source, target } of edges) {
+        if (source === target || !neighbors[source] || !neighbors[target]) continue;
+        neighbors[source].add(target);
+        neighbors[target].add(source);
+      }
+      byId('folder').innerHTML = `记忆库路径 <code title="可用 Obsidian 打开角色文件夹">${esc(data.folder)}</code>
+        <button class="btn small" id="copy">复制路径</button>`;
+      const copy = byId('copy');
+      copy.onclick = async () => {
+        try { await navigator.clipboard.writeText(data.folder); copy.textContent = '已复制'; }
+        catch {
+          const range = document.createRange();
+          range.selectNodeContents(byId('folder').querySelector('code'));
+          getSelection().removeAllRanges();
+          getSelection().addRange(range);
+          copy.textContent = '路径已选中';
+        }
+      };
+      byId('service').textContent = summary + (data.extractor_configured || organization?.enabled && organization.executor!=='服务自行整理'
+        ? '' : ' · 未配置提炼器');
+      const list = byId('overview');
+      list.innerHTML = dataTableHtml({
+        columns: [{ label:'卡片' }, { label:'类型', width:'16%' }, { label:'关联', width:'10%' }, { label:'操作', width:'26%' }],
+        rows: nodes.map(({title,type}, index) => ({
+          attrs:{ 'data-filter-kind':type },
+          cells:[esc(title), tag(names[type] || type), String(neighbors[index].size),
+            `<div class="row"><button class="btn small" data-card="${index}">查看</button>
+              <button class="btn small" data-edit="${index}">编辑</button>
+              <button class="btn small danger" data-delete="${index}">删除</button></div>`],
+        })),
+        filters:[{id:'kind',value:counts[filters.kind] ? filters.kind : '',label:'卡片类型',options:[{value:'',label:`全部类型（${nodes.length}）`},
+          ...Object.entries(counts).map(([value,n]) => ({value,label:`${names[value] || value}（${n}）`}))]}],
+        fit:true, search:{placeholder:'搜索卡片标题',value:filters.query}, empty:nodes.length ? '没有匹配的卡片。' : '还没有卡片。',
+      });
+      if (scene.hidden) list.querySelector('.table-toolbar-main').prepend(byId('picker'));
+      list.querySelector('.table-toolbar-side').append(byId('service'));
+      initDataTables(list);
+      if (filters.query) list.querySelector('[data-table-search]').dispatchEvent(new Event('input'));
+      if (!nodes.length) {
+        byId('empty').textContent = '还没有可展示的卡片。原始聊天保存在来源层，提炼成卡后会在这里出现。';
+        return;
+      }
+      byId('empty').hidden = true;
+      graph.innerHTML = `<button class="btn" id="toolToggle" aria-expanded="false" aria-controls="graphTools">工具</button>
+        <div class="tools" id="graphTools">
+        <input type="search" aria-label="搜索卡片标题" placeholder="搜索卡片标题">
+        <button class="btn" data-fit>复位</button>
+        <button class="btn" data-out aria-label="缩小">−</button><button class="btn" data-in aria-label="放大">＋</button>
+        <button class="btn" data-full>全屏</button>
+        <button class="btn" aria-controls="appearance" aria-expanded="false" data-options>图谱设置</button>
+        </div>
+        <div id="appearance" hidden>
+          <details open><summary>外观</summary>
+            ${slider('opacity','标题不透明度',0,1,.05,.8)}
+            ${slider('size','节点大小',.5,2,.1,1)}
+            ${slider('width','连线粗细',.25,3,.25,1)}
+          </details>
+          <details><summary>力度</summary>
+            ${slider('gravity','图谱向心力',0,1,.01,.5)}
+            ${slider('repulsion','节点排斥力',0,20,.1,10)}
+            ${slider('spring','相连节点吸引力',0,2,.05,1)}
+            ${slider('length','连线长度',40,320,5,110)}
+          </details>
+          <button class="btn small" data-defaults>恢复默认</button>
+        </div>
+        <canvas tabindex="0" aria-label="记忆关系图，方向键平移，加减键缩放，回车定位匹配项"></canvas>
+        <div class="meta"><span data-count></span><span data-detail role="status"></span></div>`;
+      const toggle = byId('toolToggle');
+      toggle.onclick = () => {
+        if (!byId('appearance').hidden) options.click();
+        toggle.setAttribute('aria-expanded', String(toggle.getAttribute('aria-expanded') !== 'true'));
+      };
+      const options = graph.querySelector('[data-options]');
+      options.onclick = () => {
+        const panel = byId('appearance');
+        panel.hidden = !panel.hidden;
+        options.setAttribute('aria-expanded', String(!panel.hidden));
+      };
+      view = mountGraph(scene, nodes, edges, names, choose);
+    }
+
+    function report(message) {
+      byId('empty').hidden = false;
+      byId('empty').textContent = byId('service').textContent = message;
+    }
+    function clearLibrary() {
+      const fallback = byId('homePicker');
+      if (scene.hidden) fallback.append(byId('picker'));
+      fallback.append(byId('service'));
+      snapshot = null;
+      for (const id of ['graph', 'overview', 'folder']) byId(id).replaceChildren();
+    }
+    async function openGraph() {
+      const role = owner.value;
+      const version = ++generation;
+      const filters = snapshot?.role === role ? {
+        kind:byId('overview').querySelector('[data-filter=kind]')?.value,
+        query:byId('overview').querySelector('[data-table-search]')?.value,
+      } : {};
+      view?.dispose();
+      view = null;
+      clearReader();
+      clearLibrary();
+      report(role ? '正在读取…' : '尚未关联角色。');
+      if (!role) return;
+      try {
+        const data = await api('/plugin-api/soulkit-memory/graph', 'POST', { role });
+        if (generation !== version) return;
+        if (data.role !== role || !Array.isArray(data.nodes)) {
+          report(data.error || '暂时无法读取图谱。');
+          return;
+        }
+        draw(data, filters);
+      } catch {
+        if (generation === version) report('读取失败，请刷新后重试。');
+      }
+    }
+    owner.onchange = () => openGraph();
+    async function load(runSync = false, nextRole = '') {
+      clearTimeout(startupTimer);
+      if (refresh.disabled) return;
+      refresh.disabled = true;
+      const sync = byId('sync');
+      if (sync) sync.disabled = true;
+      try {
+        if (runSync) {
+          const result = await api('/plugin-api/soulkit-memory/sync', 'POST');
+          if (!Array.isArray(result?.results)) throw new Error();
+        }
+        const data = await api('/plugin-api/soulkit-memory/roles');
+        internal = data.internal;
+        showOrganization(data.organization);
+        const selected = nextRole || owner.value;
+        owner.replaceChildren(...data.mappings.map(item => new Option(item.name, item.role, false, item.role === selected)));
+        owner.disabled = !data.mappings.length;
+        summary = `${data.internal ? '内置' : '外部'} · 采集${data.capture ? '开' : '关'} · 召回${data.recall ? '开' : '关'} · 待发送 ${data.pending || 0} 条`;
+        mappings = data.mappings;
+        if (data.startup) {
+          clearLibrary();
+          report(data.startup);
+          startupTimer = setTimeout(() => load(), 3000);
+        } else {
+          await openGraph();
+          if (!mappings.length && data.canCreate) {
+            report('还没有角色库。');
+            const create = document.createElement('button');
+            create.className = 'btn primary';
+            create.textContent = '新建角色';
+            create.onclick = createRole;
+            byId('overview').append(create);
+          }
+        }
+        const box = byId('mapping');
+        box.innerHTML = dataTableHtml({
+          columns:['角色库','角色 ID','同步状态','操作'].map(label => ({ label })),
+          rows:mappings.map((item,i) => {
+            const [label, type] = labels[item.status] || ['未知', 'default'];
+            return [esc(item.name), `<code>${esc(item.role)}</code>`, tag(label, { type }),
+              `<div class="row"><button class="btn small" data-open="${i}">记忆库</button>
+                <button class="btn small" data-persona="${i}">编辑人设</button>
+                <button class="btn small danger" data-drop="${i}">删除库</button></div>`];
+          }),
+          refresh:true, search:{placeholder:'搜索角色或 ID'}, fit:true, pager:mappings.length > 20,
+          meta:data.at ? '最近同步检查 ' + new Date(data.at).toLocaleString() : '',
+          actions:`<button class="btn" id="sync" ${!data.startup && mappings.some(item => item.sync) ? '' : 'disabled'}>立即同步</button>
+            ${data.canCreate ? '<button class="btn primary" id="newRole" ' + (data.startup ? 'disabled' : '') + '>新建角色</button>' : ''}`,
+          empty:'暂无匹配的角色库。',
+        });
+        initDataTables(box, { onRefresh:() => load() });
+        byId('sync').onclick = () => load(true);
+        if (byId('newRole')) byId('newRole').onclick = createRole;
+      } catch {
+        ++generation;
+        view?.dispose();
+        view = null;
+        clearReader();
+        clearLibrary();
+        report('读取失败，请刷新后重试。');
+        byId('mapping').innerHTML = '<button class="btn">重新读取角色库</button>';
+        byId('mapping').firstChild.onclick = () => load();
+      } finally {
+        refresh.disabled = false;
+      }
+    }
+    refresh.onclick = () => load();
+    async function markdown(target, source) {
+      const inert = document.createElement('template').content.ownerDocument;
+      const rendered = inert.createElement('div');
+      await renderMarkdown(rendered, source || '暂无正文');
+      // Notes can contain quoted chat HTML. Keep controls and resource loads out of the preview.
+      rendered.querySelectorAll('img,video,audio,source,button,input,select,textarea,svg,math').forEach(el => el.remove());
+      rendered.querySelectorAll('*').forEach(el => {
+        for (const attr of [...el.attributes]) if (/^(id|name|data-)/.test(attr.name)) el.removeAttribute(attr.name);
+      });
+      target.replaceChildren(rendered);
+    }
+
+    async function library(role, action, values = {}) {
+      const result = await api('/plugin-api/soulkit-memory/library', 'POST', {role,action,...values});
+      if (result?.role !== role || result.error) throw new Error(result?.error || '无法确认操作结果，请刷新后重试。');
+      return result;
+    }
+
+    document.body.insertAdjacentHTML('beforeend', modalHtml({
+      id:'memoryDialog', title:'卡片详情', wide:true, footer:'<button class="btn" data-modal-close>关闭</button>',
+    }));
+    const dialog = byId('memoryDialog');
+    const part = selector => dialog.querySelector(selector);
+    const panel = part('.modal-body'), foot = part('.modal-foot');
+    let editor, settingsForm, busy = false, serial = 0;
+    function resetEditor() {
+      settingsForm?.destroy();
+      settingsForm = null;
+      editor?.destroy();
+      editor = null;
+    }
+    const dismiss = wireModal(dialog, {
+      onBeforeClose:() => !busy,
+      onClose:() => { serial++; resetEditor(); panel.replaceChildren(); foot.replaceChildren(); },
+    });
+    window.addEventListener('pagehide', () => { resetEditor(); dialog.remove(); }, {once:true});
+
+    organize.onclick = async () => {
+      const token = ++serial;
+      resetEditor();
+      part('.modal-head h3').textContent = '整理设置';
+      panel.textContent = '正在检查平台能力…';
+      foot.innerHTML = '<button class="btn" data-modal-close>取消</button>';
+      openModal(dialog);
+      let state;
+      try { state = await api('/plugin-api/soulkit-memory/organization?preview=1'); } catch {}
+      if (serial !== token) return;
+      if (!state?.message) { panel.textContent = '无法读取整理设置，请刷新重试。'; return; }
+      const options = values=>values.map(value=>({value,label:value}));
+      const model = [state.provider,state.model].filter(Boolean).join(' / ') || '模型未确认';
+      const price = state.priced ? '已配置价格' : '价格未知';
+      const modes = [{value:'专用整理会话',label:'专用整理会话'},
+        {value:'跟随平台 Agent',label:'跟随平台 Agent（受限任务）'},
+        {value:'服务自行整理',label:'服务自行整理'}];
+      panel.innerHTML = '<div class="form-stack">' +
+        switchField({id:'organizeEnabled',label:'自动整理',checked:state.enabled,
+          hint:'对当前服务下所有获准的角色和来源生效。关闭后停止插件派发，保留已有记忆。'}) +
+        selectField({id:'organizeExecutor',label:'整理方式',value:state.executor,options:modes,
+          hint:internal ? '内置服务没有独立模型。选择服务自行整理将停止平台派发。'
+            : '外部服务的执行授权、整理频率和独立模型由管理员管理。切换前请核对在途任务。'}) +
+        readonlyField({id:'conversationInfo',label:'专用会话模型',value:model,copy:false,
+          hint:(state.conversationReason || '可在「Soulkit 记忆整理」工作区查看请求与回答') + ' · ' + price,
+          warn:'使用平台额度。Soulkit 负责选材、校验和写库。普通会话沿用平台历史和工具权限，获准的原话、人设与旧卡会在应用中留存。只连接可信服务。'}) +
+        readonlyField({id:'agentInfo',label:'受限任务模型',value:model,copy:false,
+          hint:(state.taskReason || '支持受限任务，工具和上下文已隔离') + ' · ' + price,
+          warn:'使用平台额度。获准的原话、人设、相关旧卡和候选将在「Soulkit 记忆整理」中可见并按应用规则留存。停用或删除本地库不会清除应用记录。'}) +
+        (internal ? selectField({id:'organizeFrequency',label:'整理频率',value:state.frequency,
+          options:options(['及时','均衡','节省']), hint:'及时、均衡、节省分别静默 30、45、60 秒，最长等待 120、180、300 秒。达到 8、8、12 条或 3500 字符会提前整理。'}) : '') +
+        numberField({id:'organizeDailyReminder',label:'每日费用提醒',value:state.reminder,min:0,step:'any',
+          hint:'按浏览器本地日期和平台账本币种提醒。只核对最近 1000 轮中的已计价整理任务。0 关闭，仅在记忆页提示，不限制派发。'}) +
+        readonlyField({id:'taskReceipt',label:'处理状态',value:[state.message,state.sessionTitle,state.shortId].filter(Boolean).join(' · '),copy:false,
+          hint:'插件正在跟进 ' + state.pending + ' 项。按短号在 Agent 应用中查找整理对话，最终结果以服务回执为准。'}) +
+        (state.reviewTotal ? readonlyField({id:'reviewCounts',label:'待核对任务',value:state.reviewTotal+' 项',copy:false,
+          hint:state.reviewSummary+'。统计来自各角色最近一次空闲检查。待核对任务不会自动重发。'}) : '') + '</div>';
+      foot.innerHTML = '<span class="modal-status" role="status"></span><button class="btn" data-modal-close>取消</button>' +
+        '<button class="btn primary" data-save>保存</button>';
+      const rule = {on:'organizeExecutor',notEquals:'服务自行整理'};
+      settingsForm = createForm(panel,{depends:{agentInfo:{on:'organizeExecutor',equals:'跟随平台 Agent'},
+        conversationInfo:{on:'organizeExecutor',equals:'专用整理会话'},organizeFrequency:rule,organizeDailyReminder:rule},
+        rules:{organizeDailyReminder:{type:'number',required:true,min:0}}});
+      const toggle = part('#organizeEnabled');
+      toggle.setAttribute('aria-labelledby','organizeEnabled-label');
+      toggle.focus();
+      const save = part('[data-save]'), note = part('.modal-status');
+      save.onclick = async () => {
+        if (busy || !settingsForm.validate().ok) return;
+        const config = settingsForm.getValues();
+        if (config.organizeExecutor === '服务自行整理') {
+          delete config.organizeDailyReminder;
+          delete config.organizeFrequency;
+        }
+        busy = save.disabled = true;
+        note.textContent = '正在保存…';
+        try {
+          const result = await api('/api/plugins/soulkit-memory/config','PATCH',{config});
+          if (!result.ok || result.warning || result.reloaded===false) {
+            note.textContent = result.ok ? '已保存，插件重载未确认，请检查插件状态。' : '保存失败，请检查设置。';
+            return;
+          }
+        } catch { note.textContent = '无法确认保存结果，请刷新核对。'; return; }
+        finally { busy = save.disabled = false; }
+        dismiss();
+        nextReminder = 0;
+        await load();
+      };
+    };
+
+    function createRole() {
+      ++serial;
+      openModal(dialog);
+      edit({ creating:true, title:'', content:'' });
+      part('[data-title]').focus();
+    }
+    function edit({ role, node, title, content, revision, sync, creating = false }) {
+      resetEditor();
+      const persona = !node;
+      part('.modal-head h3').textContent = creating ? '新建角色' : persona ? '编辑角色人设' : '编辑记忆卡';
+      panel.innerHTML = `<label>${creating ? '角色名' : persona ? '角色库显示名' : '卡片标题'}
+        <input type="text" maxlength="${creating ? 40 : persona ? 128 : 200}" data-title></label>
+        <p class="meta">${creating ? '填写角色人设。保存后自动创建同名 Nexus 人格卡，使用该人格的会话将共用这个角色库。' : persona ? (sync ? '保存后同步人设正文到 Nexus，保留本地人格卡名称。' : '仅修改 Soulkit 角色库。')
+          : '关联由系统维护。对话中的引用和 ^q- 标记需保留。'}</p>
+        <div data-editor></div><div hidden data-preview></div>`;
+      const field = part('[data-title]'), host = part('[data-editor]'), preview = part('[data-preview]');
+      field.value = title;
+      editor = mountCodeEditor(host, { value:content, language:'text', height:'min(46vh, 460px)' });
+      foot.innerHTML = `<span class="modal-status" role="status"></span><button class="btn" data-toggle>预览</button>
+        <button class="btn" data-modal-close>取消</button><button class="btn primary" data-save>保存</button>`;
+      const toggle = part('[data-toggle]'), save = part('[data-save]'), note = part('.modal-status');
+      toggle.onclick = () => {
+        host.hidden = !host.hidden;
+        preview.hidden = !host.hidden;
+        toggle.textContent = host.hidden ? '继续编辑' : '预览';
+        if (host.hidden) void markdown(preview, editor.getValue());
+        else editor.layout?.();
+      };
+      save.onclick = async () => {
+        if (busy) return;
+        const name = field.value.trim(), value = editor.getValue();
+        if (!name || !value.trim()) { note.textContent = '请完整填写名称和正文。'; return; }
+        busy = field.disabled = toggle.disabled = save.disabled = true;
+        editor.setReadOnly?.(true);
+        note.textContent = '正在保存…';
+        let result;
+        try {
+          if (creating) {
+            const created = await api('/plugin-api/soulkit-memory/create', 'POST', {name,content:value});
+            if (!created?.role) throw new Error(created?.error || '创建失败，请稍后重试。');
+            result = created;
+          } else result = persona ? await library(role, 'save_persona', {revision, name, content:value})
+            : await library(role, 'edit', {node, title:name, content:value});
+        } catch (error) {
+          note.textContent = error.message;
+          editor.setReadOnly?.(false);
+        } finally { busy = field.disabled = toggle.disabled = save.disabled = false; }
+        if (!result) return;
+        dismiss();
+        if (persona) await load(false, result.role);
+        else await openGraph();
+        if (result.syncStatus === 'failed') await alertBox({title:'人设已保存', type:'warning',
+          message:'Nexus 同步失败，请检查人格卡后重试同步。'});
+      };
+    }
+    async function inspect(role, index, editing = false) {
+      const token = ++serial;
+      const card = index == null ? null : snapshot.nodes[index];
+      if (card && !card.ref) return alertBox({message:'缺少卡片引用，请刷新记忆库。'});
+      resetEditor();
+      panel.textContent = '正在读取…';
+      foot.innerHTML = '<button class="btn" data-modal-close>关闭</button>';
+      part('.modal-head h3').textContent = card?.title ?? '角色人设';
+      openModal(dialog);
+      try {
+        if (!card) {
+          const data = await library(role, 'persona');
+          if (token !== serial) return;
+          if (!data.editable) {
+            part('.modal-head h3').textContent = '外部人设（只读）';
+            return markdown(panel, data.content);
+          }
+          return edit({role, title:data.display_name, content:data.content, revision:data.persona_revision,
+            sync:mappings.find(item => item.role === role)?.sync});
+        }
+        const result = await api('/plugin-api/soulkit-memory/graph', 'POST', {role, node:card.ref});
+        if (token !== serial) return;
+        if (result.role !== role || result.ref !== card.ref || typeof result.card?.body !== 'string') {
+          throw new Error(result.error || '卡片已变更，请刷新。');
+        }
+        const start = () => edit({role, node:card.ref, title:card.title, content:result.card.body});
+        if (editing) return start();
+        const related = [...neighbors[index]];
+        panel.innerHTML = `<div class="meta">${tag(names[card.type] || card.type)}</div><div class="body"></div>
+          ${related.length ? `<h4>关联卡片 · ${related.length}</h4><div class="row">${related.map(i =>
+            `<button class="btn small" data-card="${i}">${esc(snapshot.nodes[i].title)}</button>`).join('')}</div>` : ''}`;
+        panel.querySelectorAll('[data-card]').forEach(btn => {
+          btn.onclick = () => inspect(role, Number(btn.dataset.card));
+        });
+        foot.innerHTML = `<button class="btn" id="locate">图谱定位</button>
+          <button class="btn" data-modal-close>关闭</button><button class="btn primary" data-start>编辑</button>`;
+        part('#locate').onclick = () => { dismiss(); locate(index); choose(index); };
+        part('[data-start]').onclick = start;
+        await markdown(part('.body'), result.card.body);
+      } catch (error) { if (token === serial) panel.textContent = error.message; }
+    }
+
+    async function remove(role, card) {
+      const whole = !card;
+      if (!whole && !card.ref) throw new Error('缺少卡片引用，请刷新记忆库。');
+      const preview = await library(role, whole ? 'preview_library' : 'preview', whole ? {} : {node:card.ref});
+      if (!preview.confirmation) throw new Error('无法确认删除范围，请刷新后重试。');
+      const message = whole
+        ? `将永久删除「${mappings.find(item => item.role === role)?.name}」（${role}）整库，包括人设、${preview.cards} 张卡片及历史、草稿、索引和 Soulkit 中的 ${preview.sources} 条原始聊天档案。此操作无法撤销。采集、召回和同步将停止，Nexus 人格卡会保留。`
+        : `删除「${card.title}」${preview.removed > 1 ? `及 ${preview.removed - 1} 张失去必要依据的关联卡` : ''}，并更新 ${preview.affected - preview.removed} 张相关卡片。保留历史修订和原始聊天。`;
+      if (!await confirmBox({ title:whole ? '永久删除角色库' : '删除记忆卡', message, type:'danger',
+        danger:true, confirmText:whole ? '永久删除整库' : '确认删除' })) return;
+      const confirmation = preview.confirmation;
+      if (whole) {
+        await library(role, 'delete_library', {confirm_role:role, confirmation});
+        await load();
+      } else {
+        await library(role, 'delete', {node:card.ref, confirmation});
+        await openGraph();
+      }
+    }
+
+    async function withButton(button, fn) {
+      button.disabled = true;
+      try { await fn(); }
+      catch (error) { await alertBox({type:'warning', title:'操作未完成', message:error.message}); }
+      finally { button.disabled = false; }
+    }
+    byId('overview').onclick = event => {
+      const button = event.target.closest('[data-card],[data-edit],[data-delete]');
+      if (!button || !snapshot) return;
+      const {card, edit, delete:del} = button.dataset;
+      const index = Number(card ?? edit ?? del);
+      if (!snapshot.nodes[index]) return;
+      if (del !== undefined) void withButton(button, () => remove(snapshot.role, snapshot.nodes[index]));
+      else void inspect(snapshot.role, index, edit !== undefined);
+    };
+    byId('mapping').onclick = event => {
+      const button = event.target.closest('[data-open],[data-persona],[data-drop]');
+      if (!button || refresh.disabled) return;
+      const {open, persona, drop} = button.dataset;
+      const {role} = mappings[Number(open ?? persona ?? drop)];
+      if (open !== undefined) {
+        navigation.select('home');
+        owner.value = role;
+        owner.dispatchEvent(new Event('change', {bubbles:true}));
+      } else if (drop !== undefined) void withButton(button, () => remove(role));
+      else void inspect(role, null);
+    };
+    void load();
+  </script>
+</body>
+</html>

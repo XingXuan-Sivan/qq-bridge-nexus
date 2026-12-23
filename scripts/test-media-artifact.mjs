@@ -33,7 +33,9 @@ test('写入按内容寻址，同一份字节幂等，元数据带 kind 与来�
   assert.equal(first.meta.bytes, bytes.length);
   assert.equal(first.meta.origin.conversation, 'qq:private:1');
 
-  const again = await store.put({ kind: 'image', mime: 'image/png', bytes });
+  const other = await store.put({ kind: 'image', mime: 'image/png', bytes, origin: { conversation: 'other' } });
+  assert.notEqual(other.id, first.id);
+  const again = await store.put({ kind: 'image', mime: 'image/png', bytes, origin: originOf() });
   assert.equal(again.id, first.id, '同一份字节必须复用同一个工件');
 
   const hit = await store.get(first.id);

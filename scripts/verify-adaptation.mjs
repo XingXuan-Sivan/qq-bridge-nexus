@@ -26,7 +26,7 @@ import {
 import { scanTextOwnership } from './check-text-ownership.mjs';
 import { scanSystemBaseline } from './check-system-baseline.mjs';
 import { checkImports } from './check-imports.mjs';
-import { PROMPT_BLOCK_PROFILES } from '../src/plugins/prompt-blocks.mjs';
+import { PROMPT_PROFILES as PROMPT_BLOCK_PROFILES } from '../src/runtime/prompt-vocab.mjs';
 
 const ROOT = process.cwd();
 const DSH_HOME = dshHome();
@@ -374,11 +374,14 @@ if (want('repo')) {
   }
 
   // ── 1d. 桥接侧不变式 ────────────────────────────────────────────────────
-  const cfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8'));
+  // 新解压的发行包尚未配置。只在仓库自检时允许读取随包示例，不生成或覆盖本机配置。
+  const configFile = LAYER === 'repo' && !fs.existsSync(path.join(ROOT, 'config.json'))
+    ? 'config.example.json' : 'config.json';
+  const cfg = JSON.parse(fs.readFileSync(path.join(ROOT, configFile), 'utf8'));
   // 配置 v2：模型类选项在 platforms.agents.<active>.options，经扁平视图读。
   const { agentPlatform } = configViews(cfg);
-  check('repo', 'config.json 当前 Agent 平台的 model = deepseek-flash', agentPlatform.model === 'deepseek-flash', `当前 ${agentPlatform.model}`);
-  const bridgeSrc = fs.readFileSync(path.join(ROOT, 'src/bridge.js'), 'utf8');
+  check('repo', `${configFile} 当前 Agent 平台的 model = deepseek-flash`, agentPlatform.model === 'deepseek-flash', `当前 ${agentPlatform.model}`);
+  const bridgeSrc = fs.readFileSync(path.join(ROOT, 'src/bridge-runtime.js'), 'utf8');
   const bridgeCode = stripComments(bridgeSrc);
   // P1 起安装逻辑在 DSH 平台适配器里，setup-dsh.mjs 只是转发壳；断言必须盯真实现。
   const installAdapterCode = stripComments(fs.readFileSync(path.join(ROOT, 'profiles/agent-platforms/dsh/adapters/install.mjs'), 'utf8'));
@@ -390,7 +393,7 @@ if (want('repo')) {
   check('repo', 'bridge.js 含 preset 清单/默认 preset 解析', bridgeSrc.includes('resolvePresetName') && bridgeSrc.includes('refreshPresetList'));
   // 执行体客户端从 P6 起只有 agentPort（调用面）与 agentEvents（订阅面）。还写 `api.xxx` 的是重构漏网的旧引用：
   // 夹具曾把 `api` 当 vm 全局注入，这类引用在离线测试里能跑、一到实盘就 ReferenceError（唤醒投递失败）。
-  check('repo', 'bridge.js 不引用已退役的执行体全局 api', !/(^|[^.\w$])api\s*\./.test(bridgeCode));
+  check('repo', 'bridge.js 不引用已退役的执行体全局 api', !/(^|[^.\w$-])api\s*\./.test(bridgeCode));
   const harnessSrc = fs.readFileSync(path.join(ROOT, 'scripts/audit-bridge-harness.mjs'), 'utf8');
   check('repo', '桥接夹具不把 api 注入成 vm 全局（否则会掩盖上面的漏网引用）', !/^\s+api,\s*$/m.test(harnessSrc), 'context 里应当用 fixtureAgentClient 之类的显式别名');
 
@@ -626,7 +629,7 @@ check('repo', '导入自检：具名导入都有对应导出', imports.ok, impor
   const SYNTAX_FILES = [
     'src/bridge.js', 'src/mcp/bridge.mjs', 'src/mcp/platform.mjs',
     'src/actions/registry.mjs', 'src/actions/project.mjs', 'src/actions/execute.mjs',
-    'src/slang-learner.js', 'src/self-test.js',
+    'builtin-plugins/slang/learn.mjs', 'builtin-plugins/slang/index.mjs', 'builtin-plugins/soulkit-memory/index.mjs', 'src/self-test.js',
     // 执行体适配层整目录纳入：新增平台 / 事件面 / 收集器时不必再回来改这份清单。
     ...srcFiles.map((file) => path.relative(ROOT, file).replace(/\\/g, '/'))
       .filter((rel) => rel.startsWith('src/agent-side/')),

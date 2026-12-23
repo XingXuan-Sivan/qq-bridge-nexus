@@ -48,10 +48,10 @@ export const SESSIONS_FIELDS = {
       },
     ],
   },
-  sessionsPanel: { html: '<div id="sessionList"></div>' },
-  pendingPanel: { html: '<div id="pendingList"></div>' },
+  sessionsPanel: { html: '<p class="meta">查看会话身份与运行状态。重命名会同步到执行体侧栏，可在「管理」中调整人格与唤醒条件。</p><div id="sessionList"></div>' },
+  pendingPanel: { html: '<p class="meta">在这里通过或拒绝审批、回答提问。也可以在原会话中发送「答 #编号 回答内容」。</p><div id="pendingList"></div>' },
   workspacesPanel: {
-    html: `<p class="meta">会话跑在哪个目录由这里登记的工作区决定：共享目录放在桥接的数据目录下，项目目录与自定义目录指向本机已有路径。改登记不搬目录，换根只影响之后新建的会话。</p>
+    html: `<p class="meta">登记会话可用的目录。更改根目录仅影响新建会话，已有文件保留在原处。</p>
 <div id="workspaceList"></div>`,
   },
   rename: {

@@ -1,7 +1,7 @@
 // Agent 侧平台注册表（中立，零平台名）。
 //
 // 内核只通过这里问「当前 Agent 平台能做什么、认领哪些生效方式」。具体平台由
-// src/agent-side/builtin.mjs（内置）或插件在运行期（`agent-provider:provide`）注册。
+// src/agent-side/builtin.mjs（内置）或插件在运行期（`agent:provide`）注册。
 //
 // 为什么是同步注册表而不是 await import()：平台解析在消息处理的热路径上，
 // 异步解析会让每次调用都变成 Promise，调用方要穿透 await，收益为零。平台模块本身

@@ -1,12 +1,16 @@
-# 人际连续性：跨群认人、人物记忆、入群感知、跨群协作（v0.3.0）
+# 人际连续性：跨群认人、人物记忆、入群感知、跨群协作（插件版）
 
-> 代码：`src/social/people.js`（人物库）· `src/social/memory-policy.js`（可见性过滤）·
-> `src/social/conversation-events.js`（成员事件）· `src/social/cross-conversation.js`（跨会话查询）·
-> `src/social/conversation-config.js`（会话级配置的双读收敛点）· `src/social/conversation-rules.js`（会话长期规则）·
-> 接线在 `src/bridge-extensions.js` 与 `src/bridge.js`。离线测试：`scripts/test-continuity.mjs`、`scripts/test-integration-v030.mjs`。
+> **历史文档**　以下内容仅记录退役前的行为。旧插件代码保存在源码仓库的 `retired-plugins/`，不随发布包分发。当前配置见 [Soulkit 记忆](../../builtin-plugins/soulkit-memory/GUIDE.md)。
+
+> **位置**：人物库已从核心迁入内置插件 `retired-plugins/people/`；核心不再有 `src/social/people.js`、`continuity.*` 配置或 `core-people` 注入节点。
 >
-> **词汇（0.2.0 起）**：社交模型的容器统一叫「会话」（conversation）——代码标识符、`people.json` 字段、
-> `continuity.*` 配置键、API 字段名一律如此。**不改**的是协议与文法面：OneBot 的 `group_id` /
+> 代码：`retired-plugins/people/store.mjs`（状态）· `retired-plugins/people/memory.mjs`（可见性/提示词）·
+> `retired-plugins/people/commands.mjs`（命令）· `retired-plugins/people/actions.mjs`（工具）·
+> `retired-plugins/people/index.mjs`（事件、注入、迁移）。离线测试：`scripts/test-people-plugin.mjs`、`scripts/test-people-migrate.mjs`。
+>
+> 配置在 `plugins.plugins.people.config`，由插件页的配置表单读写；下文 `continuity.*` 键名只用于说明语义，**不再是核心顶层配置**。旧核心人物库不再自动迁移；需要时由用户按插件字段人工转入。
+>
+> **词汇**：社交模型的容器统一叫「会话」（conversation）。**不改**的是协议与文法面：OneBot 的 `group_id` /
 > `group_increase` / `send_group_msg`、会话 key 的 `qq:group:<id>` 段、关系状态值 `member|left`、
 > 记忆作用域文法 `group:<id>`、配置键 `crossGroup` / `allow.groups`。
 
@@ -24,7 +28,7 @@
 - SnowLuma 无法解析的 UID 会给出 `user_id = 0`，这类事件一律丢弃，不建档。
 - 名片里的换行、零宽字符、双向控制符会被清理成单行文本（防止用名片在提示词里伪造段落）。
 
-## 3. 数据结构（`state/social/people.json`）
+## 3. 数据结构（`state/plugins/people/people.json`）
 
 ```jsonc
 {
@@ -73,7 +77,7 @@
 | `private:<QQ>` | AI（只能在与本人的私聊里写）、管理员 | 只在与本人的私聊 —— **任何策略下都不外流** |
 | `global` | 只有管理员（`/note <QQ> <内容>`） | `shared` 策略下所有群 |
 
-`continuity.sharePolicy`（默认 **`identity`**）：
+`people.config.sharePolicy`（默认 **`identity`**）：
 
 | 策略 | 在 B 群里关于「也在 A 群的人」能看到什么 |
 | --- | --- |
@@ -81,17 +85,17 @@
 | `identity`（默认） | + 「是同一个 QQ 号」「在另外 N 处见过」（会话有 `label` 时显示标签）、管理员设定的跨会话称呼、认识程度、互动偏好。**不带任何别处的记忆内容** |
 | `shared` | + `visibility=public` 且已批准的记忆：管理员写的 global 记忆、AI 申请共享并经管理员 `/share approve` 批准的群内记忆 |
 
-会话级覆盖：`continuity.conversations.<群号>.sharePolicy`（旧键 `continuity.groups` 仍可读）只能把某个会话调**更严**；
+会话级覆盖：`people.config.settings.<群号>.sharePolicy` 只能把某个会话调**更严**；
 两个会话之间生效的是两边较严的一档。
 `recordable: false` 的会话不写人物库、不出现在其他会话的视图里，其记录即使被批准过也不外流。
 
-**可见性在注入时由程序执行**：所有给模型的人物信息都经过 `memory-policy.js` 的 `noteVisibleIn()` / `buildPersonView()`；
+**可见性在注入时由程序执行**：所有给模型的人物信息都经过 `retired-plugins/people/memory.mjs` 的 `noteVisibleIn()` / `buildPersonView()`；
 唤醒提示词的【在场人物】小节只包含本轮消息里出现的发言者（最多 8 人 / 1500 字，可配置）。
 
 **冲突处理**：本会话显示名 > 管理员设定的跨会话称呼 > QQ 昵称；本会话记录排在跨会话记录之前并告诉模型「本会话记录为准」；
 置顶（含被纠正过的条目）优先于普通印象，`explicit` 优先于 `impression`；文字相同的条目只保留一条。
 
-**删除是真删除**：`/person <QQ> forget`（或控制台 `POST /api/people/delete`）删除此人全部作用域的记录；
+**删除是真删除**：`/person <QQ> forget` 删除此人全部作用域的记录；
 `/note-del <QQ> <编号>` 删一条。
 
 ## 5. 新成员入群 / 退群 / 改名片 / 撤回
@@ -139,10 +143,7 @@ AI 收到的唤醒提示只描述行为规则（不强制欢迎），具体人�
 
 ## 8. 旧数据迁移
 
-上游 v0.2.0 的二代记忆 `memberImpressions` 是「按群友名字、按会话」存的。v0.3.0 首次启动时：
-同一会话最近消息里该名字**唯一**对应一个 QQ 号 → 导入为该会话作用域的记忆（`origin=migration`）；
-找不到或同名多号 → 进入 `legacyReview`，管理通道 `/review` 或控制台 `GET /api/people` 查看，**不猜**。
-旧字段原样保留（可回滚），每个会话只迁移一次。
+上游 v0.2.0 的二代记忆 `memberImpressions` 与旧核心人物库不再由核心自动迁移，也不提供迁移脚本。旧 `people.json` 原样保留、不读取；启用插件后从空库开始，需要的历史人物请按插件字段人工补录（`/person name`、`/note add` 或控制台）。
 
 ## 9. 存储可靠性
 
@@ -150,7 +151,7 @@ AI 收到的唤醒提示只描述行为规则（不强制欢迎），具体人�
 - 损坏恢复：读到坏文件 → 改名为 `.corrupt-<时间>` 留证 → 从 `state/social/backups/` 最近备份恢复；
 - 滚动备份：每 6 小时最多一份，保留 7 份；结构迁移前自动备份 `pre-migrate-v<N>`；
 - 版本保护：文件结构版本高于程序支持时拒绝加载（防止回滚后的旧程序把新字段写丢）；
-- 保留策略（默认关）：`continuity.pruneListedAfterDays` > 0 时定期删除长期未出现、无记忆、未被管理员设定过的 `listed` 记录。
+- 保留策略（默认关）：`people.config.pruneListedAfterDays` > 0 时，插件在收到入站消息时按天清理长期未出现、无记忆、未被管理员设定过的 `listed` 记录。
 
 ## 10. 已知限制
 

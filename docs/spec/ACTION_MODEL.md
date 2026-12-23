@@ -60,6 +60,7 @@ actions:
 - 不在 `supports` 里 = 平台没有这个能力；用到它的 op 不会注册。
 - 在 `defaultOff` 里 = 平台有这个能力，但默认不开；管理员打开后生效。
 - `reactions` 只影响提示词里的一句指导语，核心不解释这些名字。
+- `inbox` 是用户侧平台的**必备**能力位：缺了它入站消息进不了统一管线。启动时自检并打一行诊断（不阻断），旧名 `inboxSnapshot` 出现时也点名，不做任何兼容。
 
 顶层还有一个 `capabilities`，说的是**消息长什么样**（引用、表情、@、转发、发送）。它与 `actions.supports` 是两件事：前者决定内核怎么降级消息，后者决定哪些动作可用。字段不同名，不要混。
 
@@ -132,8 +133,6 @@ src/actions/
     say.mjs              120
     turn_finish.mjs      130
     get_member.mjs       140
-    memory.mjs           150
-    slang.mjs            160
     admin.mjs            170
     index.mjs            按顺序导出
 ```
@@ -213,8 +212,8 @@ src/user-side/adapters/<id>/actions.mjs   平台组的声明与 call
 
 | server | 名 | 工具 | 依赖 |
 | --- | --- | --- | --- |
-| 核心 | `bridge` | `web_search`、`web_fetch`、`media_inspect`、`media_read`、`media_save`、`ext_list`、`ext_describe`、`ext_call` | 无平台依赖 |
-| 平台 | 平台 id（如 `qq`） | `status` 加七个动作组 | 平台适配器 |
+| 核心 | `bridge` | `web_search`、`web_fetch`、`ext_list`、`ext_describe`、`ext_call` | 无平台依赖 |
+| 平台 | 平台 id（如 `qq`） | `status` 和授权动作组，包括 `media` 取件、处理与生成和 `say` 发送 | 平台适配器 |
 
 - 新增核心能力往 `bridge` 加工具；新增平台能力往平台组加 op。
 - 平台 server 的 `status` 是只读探活，不需要会话令牌。
@@ -255,7 +254,7 @@ src/user-side/adapters/<id>/actions.mjs   平台组的声明与 call
 | 内容 | 落点 |
 | --- | --- |
 | 声明与判定 | `src/actions/{registry,project,execute,schema}.mjs` |
-| 七个核心组 | `src/actions/groups/*.mjs`（31 个 op） |
+| 核心动作组 | `src/actions/groups/*.mjs`，由注册表按权限投影 |
 | 平台组 | `src/user-side/adapters/qq/actions.mjs`（`poke`、`sticker`，7 个 op） |
 | 能力位声明 | `profiles/platforms/qq/platform.yml` 的 `actions` 段 |
 | 核心 server | `src/mcp/bridge.mjs`（8 个工具） |

@@ -1,5 +1,4 @@
-// 调试与运维：测试发送 / 桥接控制 / 后台控制端引导。
-// 控件全部由规格生成，页面只留卡片与宿主；id 与迁移前保持一致（脚本与文档仍按这些 id 引用）。
+// 日志与运维的操作表单。
 
 // 目标只填完整会话标识：平台、类型、账号的写法由后端一套文法解释，
 // 控制台不再自己拼 kind + ':' + id（拼出来的裸 key 会被判非法，新平台也得跟着改前端）。
@@ -7,9 +6,6 @@ const TARGET_INPUT = (id) => `<input class="control-grow" type="text" id="${id}"
   placeholder="qq:group:123456789" spellcheck="false" autocomplete="off">`;
 
 export const OPERATIONS_FIELDS = {
-  activity: {
-    fields: [{ name: 'operationsActivity', type: 'custom', span: 2, html: '<pre id="activity" class="activity-log">（空）</pre>' }],
-  },
   testSend: {
     fields: [
       {
@@ -45,7 +41,7 @@ export const OPERATIONS_FIELDS = {
         name: 'maintenanceNote',
         type: 'custom',
         span: 2,
-        html: '<div class="meta">由守护窗口启动时，重启后 5 秒自动恢复；「清空所有会话」在「会话与审批」页的表格工具栏。紧急关闭会立即回到 L0 群友模式，并停止进行中的高权限会话（不可撤销）。</div>',
+        html: '<div class="meta">重启会中断当前任务。「清空所有会话」在「会话与审批」页的表格工具栏。紧急关闭会立即回到 L0 群友模式，并停止进行中的高权限会话（不可撤销）。</div>',
       },
     ],
   },

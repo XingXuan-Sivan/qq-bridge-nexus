@@ -1,57 +1,55 @@
-# owner 私聊管理通道
+# 管理命令与审批通道
 
 > 状态：✅ 已按 0.4.0 模型修订（2026-11-20）
-> 代码：`src/admin/owner-commands.js`（命令解析与 `/admin` 帮助文本）· `src/admin/admins.mjs`（owner / 管理员名单与能力位）· `src/admin/approvals.mjs`（审批总线：状态机、编号、决定与作废）· `src/admin/approval-reply.mjs`（人话解析）· `src/admin/audit-log.js`（审计哈希链）· `src/bridge-extensions.js`（执行、回执与通知文案）· `src/bridge.js`（拦截、`/perm`、`/panic`、权限下发、`POST /api/requests/:id/decide`）。
+> 代码：`src/commands/admin.mjs`（管理命令声明）· `src/commands/{registry,gate,help}.mjs`（注册表、闸门与帮助）· `src/admin/admins.mjs`（owner / 管理员名单与能力位）· `src/admin/approvals.mjs`（审批总线：状态机、编号、决定与作废）· `src/admin/approval-reply.mjs`（人话解析）· `src/admin/audit-log.js`（审计哈希链）· `src/bridge-extensions.js`（执行、回执与通知文案）· `src/bridge-runtime.js`（拦截、`/perm`、`/panic`、权限下发、`POST /api/requests/:id/decide`）。
 
-管理通道是 owner 与管理员在 QQ 私聊里**绕过模型**操作桥接的入口：命令由桥接直接执行并回执，消息不进入任何执行体会话。
+管理命令是 owner 与管理员**绕过模型**操作桥接的入口：由桥接直接执行并回执，消息不进入任何执行体会话。斜杠命令在群里和私聊都能用，判定只看发送者身份；「通过 #7」这类审批回复仍只在私聊里认。
 
 ## 一、入口与边界
 
-### 1.1 只认私聊、只认本人
+### 1.1 命令认身份，审批回复认私聊
 
-路由条件只有一条：会话是私聊、发送者与会话对象是同一个账号、且这个账号是 owner 或 `config.admins` 里的管理员（`src/bridge.js` 的 `actorOfSender` 解析一次身份，管理通道与命令闸门共用）。群里的同类命令一律回「管理命令只能在与机器人的私聊里使用。」身份由地址解析给出：`actorForAddress()` 返回 `{ role: 'owner' | 'admin' | 'user', can(cap) }`（`src/admin/admins.mjs`）；owner 来自 `config.owner`，天然拥有全部能力，不写进 `admins`（写进去会被剔除）。
+斜杠命令走命令注册表（`src/commands/gate.mjs`）：**群聊与私聊同一套判定**，只看发送者是不是 owner 或 `config.admins` 里的管理员，不因会话类型降档；某条命令需要更窄的生效场景，由它自己声明 `scope`。「通过 #7」这类审批回复不是斜杠命令、走不到闸门，仍只在私聊里拦，条件是发送者就是会话对象且身份不是普通群友（`src/bridge-runtime.js` 的 `actorOfSender` 解析一次身份，审批拦截与命令闸门共用）。身份由地址解析给出：`actorForAddress()` 返回 `{ role: 'owner' | 'admin' | 'user', can(cap) }`（`src/admin/admins.mjs`）；owner 来自 `config.owner`，天然拥有全部能力，不写进 `admins`（写进去会被剔除）。
 
 ### 1.2 先于模型处理
 
-命令与审批回复在**任何准入判断之前**被拦下（`src/bridge.js:16820` 起），处理过的消息不进入会话；其 id 记进 `adminHiddenMessageIds`，之后引用这条消息、或让模型调 `get_message_detail`，都读不回。`config.admin.enabled` 为 `false` 时整条通道关闭（默认 `true`，见 `src/bridge.js:1771`）。
+命令与审批回复在**任何准入判断之前**被拦下（`src/bridge-runtime.js` 起），处理过的消息不进入会话；其 id 记进 `adminHiddenMessageIds`，之后引用这条消息、或让模型调 `get_message_detail`，都读不回。命令只由注册表的权限档判定，审批回复只由 `canDecide` 判定，不存在整条通道的总开关。
 
 ### 1.3 特权斜杠不透传
 
-`permission` / `permissions` / `sandbox` / `approval` / `preset` / `presets` / `agent` / `yolo` / `mode` / `level` / `plan` / `goal` / `model` / `export` 开头的斜杠文本由桥接拦截，只回一句提示、不转交执行体（`src/admin/owner-commands.js` 的 `PRIVILEGED_SLASH`）。会话权限走 `/perm`。
+`permission` / `permissions` / `sandbox` / `approval` / `preset` / `presets` / `agent` / `yolo` / `mode` / `level` / `plan` / `goal` / `model` / `export` 开头的斜杠文本由桥接拦截，只回一句提示、不转交执行体（`src/commands/gate.mjs` 的 `PRIVILEGED_SLASH`）。会话权限走 `/perm`。
 
 ## 二、命令
 
-### 2.1 owner 命令（私聊）
+### 2.1 管理命令
 
-| 命令 | 作用 |
-| --- | --- |
-| `/panic`（`/紧急关闭`） | 把所有会话降到执行体权限目录里最严的条目，见 §五 |
-| `/status`（`/状态`） | 待审批列表、审批编号水位、人物库统计、审计链状态、`/perm` 提示 |
-| `/approvals` | 待审批明细：`#编号 会话 工具` + 剩余超时秒数 |
-| `/audit [n]` | 审计链是否完整 + 最近 `n` 条（默认 10，显示上限 50） |
-| `/admin`（`/管理`、`/adminhelp`） | 命令帮助 |
-| `/whois <QQ>` | 某人的档案：称呼、认识程度、各会话名片、记忆条数 |
-| `/people [关键词]` | 人物列表，最多 20 条 |
-| `/person <QQ> name\|level\|avoid\|ok\|alias\|forget` | 改跨会话称呼、认识程度、互动偏好、小号标注、删除档案 |
-| `/note <QQ> <内容>` | 添加一条全局记忆（只在 `sharePolicy=shared` 的群可见） |
-| `/note-del <QQ> <nX>` | 删除某人的第 `X` 条记忆 |
-| `/share approve\|reject <QQ> <nX>` | 批准 / 驳回某条记忆的跨群共享申请 |
-| `/review` | 待审核汇总：共享申请、旧记忆待确认 |
-| `/say <群号> <内容>` | 以机器人身份往指定群发一句话（受白名单与频率限制） |
+管理命令和普通斜杠命令在同一张注册表里，权限由各自声明决定：`admin` 档 owner 与管理员都能用，`owner` 档只有 owner 能用。没有单独的硬编码命令表。
 
-管理员只开放其中 `status` / `help` / `approvals` / `audit` 四类（`approvals` 还要求 `approve` 能力位），其余回复「这条命令只对 owner 开放；管理员可用 /status、/approvals、/audit。会话权限用 /perm。」（`src/bridge-extensions.js:243-249`）。定时任务另走 owner 专用的一组：`/remind list`、`/remind add <规则> <内容>`、`/remind del|on|off|run <编号>`，由桥接直接处理、任务默认发给 owner 私聊，规则语法见 `/remind` 的空参数帮助（`src/bridge.js:4994`、`src/scheduler/commands.js`）。
+| 命令 | 权限 | 作用 |
+| --- | --- | --- |
+| `/status` | admin | 待审批数量、审计链状态 |
+| `/approvals` | admin | 待审批明细：`#编号 会话 工具` + 剩余超时秒数（另需 `approve` 能力位） |
+| `/audit [条数]` | admin | 审计链是否完整 + 最近若干条（默认 10，显示上限 50） |
+| `/panic` | owner | 把所有会话降到执行体权限目录里最严的条目，见 §五 |
+| `/say <群号> <内容>` | owner | 以机器人身份往指定群发一句话（受白名单与频率限制） |
+
+定时任务也在这张表里：`/remind list`、`/remind del|on|off|run <编号>`、`/remind add daily|workdays|weekly|monthly|once|in|random …`，任务默认发给 owner 私聊；每一档的参数语法见对应条目的说明。
+
+只打组名（`/remind`、`/remind add`）会列出这一组可用的命令，不必背下全部参数。
+
+人物库命令已随人物库迁入 `people` 插件（`/whois`、`/people`、`/person *`、`/note *`、`/share *`、`/review`），不在这张核心表里；插件启用后按插件自己的命令声明工作。管理员能用的是上表标 `admin` 的那几条：只读诊断（`/status` `/audit`）、审批（`/approvals`）、会话操作（`/reset` `/role` `/perm`）。标 `owner` 的命令对管理员回「这条命令仅所有者可用。」，`admin` 档命令对普通群友回「这条命令仅管理员可用。」——群里私聊一样，判定只看身份。
 
 ### 2.2 内置斜杠命令
 
 | 命令 | 权限 | 作用 |
 | --- | --- | --- |
-| `/reset`（`/new`） | `admin` | 重置本会话上下文，下一条消息开新会话 |
+| `/reset` | `admin` | 重置本会话上下文，下一条消息开新会话 |
 | `/role [名字\|off\|default]` | `admin` | 查看 / 切换本会话的人格卡；`off` 不挂卡，`default` 回全局 |
-| `/silent`（`/quiet`） | `owner` | 全局静默：群友消息不再回复，只有管理员能对话 |
-| `/active`（`/speak`） | `owner` | 退出静默，恢复正常回复 |
+| `/silent` | `owner` | 全局静默：群友消息不再回复，只有管理员能对话 |
+| `/active` | `owner` | 退出静默，恢复正常回复 |
 | `/perm [条目名]` | `admin` | 查看 / 切换本会话的权限条目，见 §四 |
 
-权限档由命令自己申报（`all` / `admin` / `owner`，见 `src/commands/registry.mjs`），管理员名单不携带级别。`admin` 档覆盖 owner 与 `config.admins` 里的账号（按**发送者**解析，群里同样生效）。斜杠命令的判定只在 `src/commands/gate.mjs` 一处：命中注册表按档判权；未命中且不是管理通道/特权命令的 `/` 文本当普通聊天继续，不回「管理命令仅管理员可用」。
+权限档由命令自己申报（`all` / `admin` / `owner`，见 `src/commands/registry.mjs`），管理员名单不携带级别。`admin` 档覆盖 owner 与 `config.admins` 里的账号（按**发送者**解析，群里同样生效）。斜杠命令的判定只在 `src/commands/gate.mjs` 一处：命中注册表按档判权；未命中且不是管理通道/特权命令的 `/` 文本当普通聊天继续，不回任何拒绝文案。
 
 ## 三、请求与审批
 
@@ -70,7 +68,7 @@
 5 分钟内不回复自动拒绝，只放行本次操作。
 ```
 
-非发起会话收到的通知会多一行 `会话：qq:group:1234`（只写会话 key，不写「群 / 私聊」——平台不止 QQ）。参数按凭据脱敏并截断到 `admin.approvalArgsMaxChars`（默认 600），桥接没收到参数时明写「参数：（桥接没有收到这次调用的参数，无法展示具体命令）」。
+非发起会话收到的通知会多一行 `会话：qq:group:1234`（只写会话 key，不写「群 / 私聊」——平台不止 QQ）。参数按凭据脱敏并截断到 `approvals.previewMaxChars`（默认 600），桥接没收到参数时明写「参数：（桥接没有收到这次调用的参数，无法展示具体命令）」。
 
 平台发起的请求（`system-request`）文案不同：首行是 `🔐 审批 #7：系统请求「好友申请」`，带 `详情：`，末行是 `5 分钟内不回复视为忽略（不会自动拒绝）。`——请求本身在平台侧还有有效期，忽略不等于拒绝。
 
@@ -97,7 +95,7 @@
 
 ### 4.1 查看
 
-`/perm`（或 `/perm show`）回三行（`src/bridge.js:16701`），其中「可选」直接来自执行体的权限目录（`permissionPresets.catalog()`），桥接不维护等级：
+`/perm`（或 `/perm show`）回三行（`src/bridge-runtime.js`），其中「可选」直接来自执行体的权限目录（`permissionPresets.catalog()`），桥接不维护等级：
 
 ```text
 本会话权限：完全访问（单独设置）
@@ -115,11 +113,11 @@
 
 ## 五、紧急关闭
 
-`/panic`（owner 私聊）与控制台 `POST /api/admin/panic`（`reason='console'`）走同一个函数（`src/bridge.js:4630`），一次做三件事：把 `config.permission.default` 改成目录里最严的条目（有 `read-only` 就用它，否则 `workspace-write`，再否则目录第一条）；把**每份会话档案**的 `permission` 都写成该条目，先前选过更高条的也会被按住；对正在跑的会话逐个重新下发。审计记 `panic`（`{ reason, permission, sessions }`）。它只收紧权限，不停止进程、不下线账号。
+`/panic`（owner）与控制台 `POST /api/admin/panic`（`reason='console'`）走同一个函数（`src/bridge-runtime.js`），一次做三件事：把 `config.permission.default` 改成目录里最严的条目（有 `read-only` 就用它，否则 `workspace-write`，再否则目录第一条）；把**每份会话档案**的 `permission` 都写成该条目，先前选过更高条的也会被按住；对正在跑的会话逐个重新下发。审计记 `panic`（`{ reason, permission, sessions }`）。它只收紧权限，不停止进程、不下线账号。
 
 ## 六、审计
 
-`state/admin/audit.jsonl` 追加写 JSONL，每条带前一条的 SHA-256，形成哈希链；单文件 5MB 滚动、保留 5 份（`src/admin/audit-log.js`）。`/audit` 与 `/status` 会报告「审计哈希链：完整」或「第 N 行起不一致」——它只能**发现**篡改，不能阻止本机直接改文件。
+`state/logs/audit/admin/audit.jsonl` 追加写 JSONL，每条带前一条的 SHA-256，形成哈希链；单文件 5MB 滚动、保留 5 份（`src/admin/audit-log.js`）。`/audit` 与 `/status` 会报告「审计哈希链：完整」或「第 N 行起不一致」——它只能**发现**篡改，不能阻止本机直接改文件。
 
 常见事件：`permission.change`、`permission.pin`、`permission.pin_failed`、`permission.fell_back`、`panic`、`slash.blocked`、`person.updated`、`person.deleted`、`person.note_added`、`person.share_reviewed`、`owner.say`。
 
@@ -127,7 +125,5 @@
 
 | 键 | 默认 | 说明 |
 | --- | --- | --- |
-| `admin.enabled` | `true` | 关掉后管理命令与审批回复都不处理 |
-| `admin.approvalArgsMaxChars` | `600` | 审批通知里参数的最大字符数 |
-| `admin.showPrivateNotes` | `false` | `/whois` 是否显示私聊来源的记忆 |
+| `approvals.previewMaxChars` | `600` | 审批通知里参数的最大字符数（80–4000） |
 | `admins[]` | `[]` | `{ platform, account, id, name, caps, notify, exemptPassive }`；`caps` 取 `approve` / `sessions` / `scheduler` / `memory` |

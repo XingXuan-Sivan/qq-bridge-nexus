@@ -1,9 +1,6 @@
-<!-- if:wake.reason -->
-唤醒原因：{{wake.reason}}；新增 {{wake.batch}} 条。
+<!-- if:wake.reason -->{{wake.reason}}<!-- /if -->
+<!-- if:act.finish -->
+用 {{act.finish}} 收尾，已回复选 replied，不发言选 silent，稍后再看选 deferred 并填 until。
+末次发送可带 finish=true。finished=false 时先核对回执和新消息，勿重发。
 <!-- /if -->
-<!-- if:wake.directed -->
-有人直接找你，别沉默收场。
-<!-- /if -->
-
-被叫醒不等于要说话。收尾用 {{act.finish}}：说了 replied，不说 silent，稍后 deferred+until（如 quiet:300s），只想被点名加 onEvent=directed。没交去向按沉默结算；没内联的消息用 {{act.snapshot}} 读。
-说完想听就用 {{act.wait}} 等（约 {{presence.observeMs}} 毫秒）：等到就接，等空再收尾。<!-- if:wake.steered -->有人在等：{{wake.steered}} 条。<!-- /if -->
+<!-- if:act.short_wait -->{{act.snapshot}} 可用 waitMs 短等一次。<!-- /if --><!-- if:act.presence -->久等用 {{act.presence}} 或收尾带 presence，reply 等接话，observe 旁听。<!-- /if -->改口以最新为准。

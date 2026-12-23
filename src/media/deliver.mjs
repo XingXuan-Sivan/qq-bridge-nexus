@@ -1,168 +1,116 @@
-/**
- * 投递：把策略结果真正变成提示行与执行体内容块。
- *
- * 一条媒体先算地址（`address.mjs`），再决定要不要花字节：
- *   `direct`    → 读字节/下载 → renderer 变原生 part
- *   `transform` → 读字节 → transformer 变文字或派生图片
- *   `address`   → 只给地址行（默认档）
- *
- * 失败一律留下说得清的一行，不允许静默吞掉。
- */
+import { deriveMedia, deriveConfig } from './derive.mjs';
+import { bindMedia, original, publicMedia } from './resources.mjs';
+import { budgetOf, strategyOf } from './config.mjs';
+import { kindName, mediaInjectionPolicy, renderMediaHints, renderMediaText } from './policy.mjs';
 
-import { artifactAddress, resolveAddress } from './address.mjs';
-import { deriveMedia } from './derive.mjs';
-import { materialize } from './materialize.mjs';
-import {
-  mediaInjectionPolicy,
-  renderMediaAddress,
-  renderMediaArtifact,
-  renderMediaFailure,
-  renderMediaHints,
-  renderMediaText,
-} from './policy.mjs';
-
-/**
- * @param {object} input
- * @param {object[]} input.refs
- * @param {'direct'|'group'} input.chatKind
- * @param {boolean} input.directed
- * @param {object} input.config              `config.media`
- * @param {object} input.capability
- * @param {object} input.registry
- * @param {object} input.store
- * @param {string} [input.agent]            执行体 id，默认 `dsh`
- * @param {object} [input.origin]
- * @param {(filePath: string) => Promise<Buffer>} [input.readFile]
- * @param {(filePath: string) => Promise<boolean>|boolean} [input.exists]
- * @param {(kind: string) => string[]} [input.preferredOf]  某 kind 的 transformer 优先清单
- * @param {object} [input.deriveConfig]     抽帧/转写参数
- * @param {AbortSignal} [input.signal]
- * @returns {Promise<{ parts: object[], lines: string[], hintText: string, stats: object }>}
- */
 export async function deliverMedia({
-  refs = [],
-  chatKind = 'direct',
-  directed = true,
-  config,
-  capability,
-  registry,
-  store,
-  agent = 'dsh',
-  origin = {},
-  readFile = null,
-  exists = null,
-  preferredOf = () => [],
-  deriveConfig = {},
-  signal,
+  refs = [], chatKind, directed, config, capability, registry, agent, origin = {},
+  readFile, exists, preferredOf = () => [], signal,
 } = {}) {
-  const empty = { parts: [], lines: [], hintText: '', inlineItems: [], stats: { items: 0, direct: 0, transform: 0, address: 0, none: 0 } };
-  if (!Array.isArray(refs) || refs.length === 0) return empty;
-
-  const plan = mediaInjectionPolicy({ chatKind, directed, refs, config, capability });
-  const limits = {
-    maxBytes: Number(config?.defaults?.budget?.maxBytes) || 0,
-    maxPixels: Number(config?.defaults?.budget?.maxPixels) || 0,
-  };
   const parts = [];
-  const lines = [];
-  const stats = { items: plan.inline.length + plan.transforms.length + plan.addresses.length, direct: 0, transform: 0, address: 0, none: 0 };
-
-  // 地址只是「省一次取数」的捷径：没有地址不等于拿不到字节——平台解析器照样能凭
-  // 消息里的 id 或 file 去取。所以 direct/transform 一律尝试取数，失败才落到文案。
-  const addressOf = (item) => resolveAddress(item.ref, { registry, store, exists });
-  const fetchMedia = (item, address) => materialize(item.ref, {
-    registry,
-    store,
-    config: limits,
-    origin,
-    signal,
-    address: address?.type === 'none' ? null : address,
-    readFile,
-  }).catch((error) => ({ reason: String(error?.message ?? error) }));
-
-  for (const item of plan.inline) {
-    const address = await addressOf(item);
-    const materialized = await fetchMedia(item, address);
-    const renderer = registry.rendererFor(item.kind, agent);
-    const part = materialized?.bytes && renderer ? renderer.render(item, materialized) : null;
-    if (part) {
-      stats.direct += 1;
-      parts.push(part);
-      continue;
-    }
-    stats.none += 1;
-    const why = materialized?.reason || address.reason || '当前平台不能直接收这类内容';
-    parts.push({ type: 'text', text: renderMediaAddress(item, { type: 'none', reason: why }) });
-  }
-
-  for (const item of plan.transforms) {
-    const address = await addressOf(item);
-    const materialized = await fetchMedia(item, address);
-    const artifact = materialized.artifact ?? (address.type === 'artifact' ? { id: address.id, meta: address.meta } : null);
-    if (!artifact) {
-      stats.none += 1;
-      const why = materialized?.reason || address.reason || '取不到媒体字节';
-      parts.push({ type: 'text', text: renderMediaAddress(item, { type: 'none', reason: why }) });
-      continue;
-    }
-    const derived = await deriveMedia(artifact, {
-      strategy: item.strategy,
-      registry,
-      store,
-      config: deriveConfig,
-      preferred: preferredOf(item.kind),
-      materialized,
-      signal,
-    });
-    if (derived.text) {
-      stats.transform += 1;
-      parts.push({ type: 'text', text: renderMediaText(item, derived.text) });
-      continue;
-    }
-    if (derived.images.length === 0) {
-      parts.push({ type: 'text', text: renderMediaFailure(item, derived.reason || '处理失败') });
-      continue;
-    }
-    stats.transform += 1;
-    parts.push({ type: 'text', text: renderMediaArtifact(item, derived.images.length) });
-    const imageRenderer = registry.rendererFor('image', agent);
-    for (const image of derived.images) {
-      const part = imageRenderer
-        ? imageRenderer.render({ kind: 'image', index: item.index, ref: item.ref }, { mime: image.mime, base64: image.bytes.toString('base64'), name: image.name })
-        : null;
-      if (part) parts.push(part);
-    }
-  }
-
-  // 地址档不能只丢一句「有个链接」：模型既打不开 http、也猜不到令牌。
-  // 所以这里替它把字节取回来存成工件（内容寻址，重复引用只下一次），给 id + 路径；
-  // 真的取不回来才说原因。每轮最多取 `maxItems` 份，避免一次唤醒拖一堆下载。
-  let fetchesLeft = Number(config?.defaults?.budget?.maxItems) || 3;
+  const imageIndexes = new Set();
+  const stats = { items: refs.length, direct: 0, transform: 0, address: 0, none: 0, trace: [] };
+  const bound = bindMedia(refs, origin);
+  refs = refs.map((ref, i) => ref.mediaId ? ref : bound[i]);
+  const plan = mediaInjectionPolicy({ chatKind, directed, refs, config, capability });
+  const budget = budgetOf(config);
+  let left = Math.min(budget.maxBytes, capability?.limits?.maxBytes ?? Infinity);
+  const lines = refs.map((ref, i) => {
+    const { message, index } = ref.scope ?? {};
+    const location = /^[a-zA-Z0-9:._-]{1,96}$/.test(message ?? '') ? ' · 消息 ' + message + ' 附件 ' + index : '';
+    return '[' + kindName(ref.kind) + ' ' + (i + 1) + ' · ' + ref.mediaId + location + ']';
+  });
   for (const item of plan.addresses) {
-    const address = await addressOf(item);
-    if (address.type === 'artifact' || address.type === 'local') {
-      stats.address += 1;
-      lines.push(renderMediaAddress(item, address));
-      continue;
-    }
-    if (fetchesLeft > 0) {
-      fetchesLeft -= 1;
-      const materialized = await fetchMedia(item, address);
-      const saved = materialized?.artifact;
-      if (saved?.id) {
-        stats.address += 1;
-        lines.push(renderMediaAddress(item, artifactAddress({ id: saved.id, path: saved.path, meta: saved.meta })));
+    stats.address++;
+    lines[item.index - 1] += item.note === 'group' ? ' 群聊未点名，仅引用' : ' 仅引用';
+  }
+  const automatic = [...plan.inline, ...plan.transforms].sort((a, b) => a.index - b.index);
+  const deadline = AbortSignal.timeout(config?.source?.timeoutMs ?? 30000);
+  signal = signal ? AbortSignal.any([signal, deadline]) : deadline;
+  const append = async (item, material) => {
+    const renderer = registry.rendererFor(item.kind, agent);
+    if (!renderer || !material.bytes || material.bytes.length > left) return false;
+    const part = await renderer.render({ ...item, ref: publicMedia(item.ref) }, { ...material, signal, base64: material.bytes.toString('base64') });
+    if (!part) return false;
+    left -= material.bytes.length;
+    if (part.type === 'image') imageIndexes.add(item.index);
+    parts.push(part);
+    return true;
+  };
+  for (const item of automatic) {
+    const { ref, kind, index } = item;
+    let { strategy } = item;
+    const start = Date.now();
+    const trace = { id: ref.mediaId, kind, strategy: strategy ?? 'direct', index, status: 'reference' };
+    const note = reason => { lines[index - 1] += ' ' + reason; };
+    try {
+      const processor = strategy && registry.transformerFor(kind, strategy, preferredOf(kind));
+      if (strategy && !processor) { note('指定处理器不可用'); trace.status = 'unavailable'; continue; }
+      const source = await original(ref, { registry, config, signal, readFile, exists,
+        maxPixels: Math.min(budget.maxPixels, capability?.limits?.maxPixels ?? Infinity),
+        fileInput: processor?.fileInput });
+      if (!source.bytes && !source.path) {
+        note(/超限|上限/.test(source.reason) ? '超过取件或像素上限' : '取件失败，可按引用重试');
+        trace.status = 'source_failed';
         continue;
       }
-      stats.none += 1;
-      const why = materialized?.reason || address.reason || '取不到文件';
-      lines.push(renderMediaAddress(item, { type: 'none', reason: why }));
-      continue;
+      if (!strategy) {
+        if (await append(item, source)) {
+          trace.status = 'direct';
+          stats.direct++;
+          note('已附原件');
+          continue;
+        }
+        if (strategyOf(config, kind) === 'auto') {
+          const preferred = preferredOf(kind);
+          const pool = registry.transformersFor(kind);
+          strategy = preferred.length ? preferred.map(id => pool.find(t => t.id === id)).find(Boolean)?.strategy : pool[0]?.strategy;
+        }
+        if (!strategy) { note('格式或投递预算不允许直投'); continue; }
+        trace.strategy = strategy;
+      }
+      const derived = await deriveMedia({ id: ref.mediaId, meta: { ...publicMedia(ref), kind } }, {
+        strategy, registry, preferred: preferredOf(kind), materialized: source, signal,
+        config: deriveConfig(config, preferredOf('audio')),
+      });
+      signal.throwIfAborted();
+      const begin = parts.length;
+      if (derived.text && left > 0) {
+        let text = derived.text.slice(0, Math.min(16000, left));
+        while (Buffer.byteLength(text) > left) text = text.slice(0, Math.floor(text.length * 0.8));
+        const rendered = renderMediaText(item, text);
+        if (text && Buffer.byteLength(rendered) <= left) {
+          left -= Buffer.byteLength(rendered);
+          parts.push({ type: 'text', text: rendered });
+        }
+      }
+      const stamps = [];
+      if (capability.modalities?.has('image')) {
+        for (const img of derived.images.slice(0, 12)) {
+          if (await append({ ...item, kind: 'image' }, img)) stamps.push(img.atMs);
+        }
+      }
+      if (stamps.length) note('已附 ' + stamps.length + ' 帧' + (stamps.every(Number.isFinite) ? '（约 ' + stamps.map(ms => (ms / 1000).toFixed(1)).join('、') + ' 秒）' : ''));
+      else if (derived.images.length) note('未投递画面');
+      if (parts.length > begin) {
+        trace.status = 'processed';
+        stats.transform++;
+        if (derived.reason) note('部分处理未完成');
+      } else note('未得到可投递的处理结果');
+    } catch {
+      trace.status = signal.aborted ? 'timeout' : 'failed';
+      note(signal.aborted ? '处理已中止' : '处理失败');
+    } finally {
+      if (!['direct', 'processed'].includes(trace.status)) stats.none++;
+      if (imageIndexes.has(index)) trace.image = true;
+      trace.ms = Date.now() - start;
+      stats.trace.push(trace);
     }
-    stats.none += 1;
-    lines.push(renderMediaAddress(item, { type: 'none', reason: address.reason || '本轮取数额度用完' }));
   }
-
+  for (const item of [...plan.addresses, ...plan.hints, ...plan.dropped]) {
+    stats.trace.push({ id: refs[item.index - 1].mediaId, kind: item.kind, strategy: 'address',
+      index: item.index, status: item.reason || item.note || 'reference', ms: 0 });
+  }
   const hintText = renderMediaHints([...plan.hints, ...plan.dropped]);
   return { parts, lines, hintText, inlineItems: plan.inline, stats };
 }

@@ -262,8 +262,8 @@ span.time-field
 5. 分页默认每页 20 条、可选 10/20/50；页码 ≤ 7 页全列，更多时首尾 + 当前页 ±1 + 省略号。
 6. 行内操作按钮一律包一层 `<div class="row-actions">`（`table.css`，`display:flex; gap:6px`），不要靠标签之间的空白当间距——按钮是 `inline-flex`，裸拼出来的间距随源码换行漂移，和别的表格对不齐。
 6. 表格在折叠的 `<details>` 里时，行有布局但被祖先裁掉——浏览器回归里点击前必须先展开分组（`reveal('#id')`），这不是组件问题。
-7. **分栏页（tab）的标签条要和它的内容在同一张卡里**，且标签条紧贴内容顶部（`slang` 页的 `.card > .slang-tabs { margin: 10px 0 0 }`）。标签留在页头卡、表格在下一张卡时，视觉上会被卡片边界切断，用户会当成「标签和内容断开」。
-8. 分栏切换、批量操作条这类**页面结构**也算「控件」：它们写在 `fields.js` 的 `html` 规格里、由 `renderFields` 注入（`SLANG_FIELDS.tabs` / `barCandidate` …），`page.html` 只留 `<div data-slang-fields="...">` 宿主，手写控件棘轮才会归零。
+7. **分栏页（tab）的标签条要和它的内容在同一张卡里**，且标签条紧贴内容顶部（标签条用组件自带的外边距，不要另写页面级选择器）。标签留在页头卡、表格在下一张卡时，视觉上会被卡片边界切断，用户会当成「标签和内容断开」。
+8. 分栏切换、批量操作条这类**页面结构**也算「控件」：它们写在 `fields.js` 的 `html` 规格里、由 `renderFields` 注入，`page.html` 只留宿主 div，手写控件棘轮才会归零。
 9. **键值表传 `fit: true`**：属性 / 开关这类两三列的短表不要 1000px 的最小宽度（那是给宽表横向滚动用的），否则在分栏右栏、窄卡片里表体会自己在卡内横滚、右缘被硬切。
 
 开关（`switch`）**不再走「标签贴控件」的行内变体**：它和输入框共用 148px 标签列，这样两列栅格里的开关才和上下行对齐。只有页头 `.form-inline-bar` 里的开关收成紧凑的 `auto auto`（`.form-inline-bar .field-block--switch > .field-row`）。
@@ -290,36 +290,38 @@ span.time-field
 2. 给控件写 `height: 36px` 这类字面量，或给 `.field-switch` 单独定高。
 3. 用 `margin` / `padding` 把两个不同高的控件「凑齐」——对齐靠标尺，不靠微调。
 
-### 一个页面的固定骨架（2026-11-06 定，`scheduler` 为样板）
+### 一个页面的固定骨架（2026-11-06 定，`scheduler` 为样板；2026-12-07 改单栏）
 
-一页由若干张卡片自上而下组成，宿主是 `section[data-page]`，class 用 `page-stack`（`display:contents`，让卡片直接成为 `main` 的网格项）。**卡片必须带 `span-all`**，否则会掉进 `main` 的两列网格里被挤成半宽——这是 `scheduler` 首版踩过的坑。
+一页是一个 `<div class="page">`，里面自上而下排若干张卡片。页面根负责纵向间距（22px），宿主区再分 `stack-page`；卡片就是普通 `.card`，不带位次类——外壳不再有主网格，卡片不会因为「没写占位」被挤成半宽。
 
 ```
-<card span-all>                     ← 页头
-  <h2>页标题</h2>
-  <div class="meta">一句话说明</div>
-  <div class="form-inline-bar">     ← 开关 + 输入 + 状态徽标 + 保存
-    <div class="form-inline-fields" data-x-fields="header" data-x-layout="inline"></div>
-    <div class="form-inline-tail">
-      <span class="status-badge is-pill" id="xStatePill">—</span>
-      <div data-x-fields="headerActions"></div>
+<div class="page">                  ← page.html：单根，页面自己的所有块都放里面
+  <section class="card">            ← 页头（h2 + 说明 + 行内开关/保存）
+    <h2>页标题</h2>
+    <div class="meta">一句话说明</div>
+    <div class="form-inline-bar">   ← 开关 + 输入 + 状态徽标 + 保存
+      <div class="form-inline-fields" data-x-fields="header" data-x-layout="inline"></div>
+      <div class="form-inline-tail">
+        <span class="status-badge is-pill" id="xStatePill">—</span>
+        <div data-x-fields="headerActions"></div>
+      </div>
     </div>
-  </div>
-</card>
+  </section>
 
-<card span-all>                     ← 设置卡片：h3 + 说明 + 字段组
-  <h3>分组标题</h3>
-  <div class="meta">这一组在管什么</div>
-  <div data-x-fields="policy" data-x-columns="1"></div>
-</card>
+  <section class="card">            ← 设置卡片：h3 + 说明 + 字段组
+    <h3>分组标题</h3>
+    <div class="meta">这一组在管什么</div>
+    <div data-x-fields="policy" data-x-columns="1"></div>
+  </section>
 
-<card span-all>                     ← 列表卡片：卡片头右侧放主操作
-  <div class="card-head">
-    <h3>任务列表</h3>
-    <div data-x-fields="listActions"></div>
-  </div>
-  <div data-x-fields="taskList"></div>
-</card>
+  <section class="card">            ← 列表卡片：卡片头右侧放主操作
+    <div class="card-head">
+      <h3>任务列表</h3>
+      <div data-x-fields="listActions"></div>
+    </div>
+    <div data-x-fields="taskList"></div>
+  </section>
+</div>
 ```
 
 约定：
@@ -329,16 +331,16 @@ span.time-field
 3. 卡片标题右侧的动作（新建、刷新）放进 `.card-head`，不要单独占一行。
 4. 只有本来就有保存语义的页面才加保存按钮；没有保存语义的页面不要为了统一硬塞。
 5. 折叠分组用 `<details class="settings-group">`，分组记忆由 `initGroups(root, { pageId })` 统一处理：首次只展开第一组，之后按 `localStorage['dsh.console.groups.<pageId>']` 恢复。路由在 `module.init()` 之后调用它（分组可能是 init 里渲染的）。
-6. 页面级 CSS 只允许写「这一页独有的装饰」（如 `.sched-limits` 的格宽、`.voice-list` 的行距），**不许覆盖 `.field-row` / `.field-control` / `.field-block` 的布局**——静态检查会拦。
+6. 页面级 CSS 只允许写「这一页独有的装饰」（如 `.sched-limits` 的格宽），**不许覆盖 `.field-row` / `.field-control` / `.field-block` 的布局**——静态检查会拦。
 
 ### 列表页：卡片网格清单 + 二级详情页（2026-11-16 落地，`platforms` 与 `plugins` 为样板）
 
-「一屏看全 + 点进去改」的页面不再用左右分栏：清单页只放可点的卡片，改配置进二级页。两层都是 `.page-stack`，由页面自己切 `hidden`（清单留在 DOM 里，折叠组的展开状态不会因来回切而丢）。插件页没有折叠组：清单是三张卡（桥接插件 / 运行设置 / 安装插件），详情页是一张大卡，卡内按「概览 / 配置 / 审计」三标签排。
+「一屏看全 + 点进去改」的页面清单与详情都是页面根里的一段：清单视图与详情视图各自是 `stack-page`，由页面自己切 `hidden`（清单留在 DOM 里，折叠组的展开状态不会因来回切而丢）。插件页没有折叠组：清单是三张卡（桥接插件 / 运行设置 / 安装插件），详情页是一张大卡，卡内按「概览 / 配置 / 审计」三标签排。
 
 ```html
-<section class="page-stack">                 <!-- page.html：只留宿主 -->
-  <div id="platformHost" class="page-stack"></div>
-</section>
+<div class="page">                          <!-- page.html：单根 + 两个视图宿主 -->
+  <div id="platformHost" class="stack-page"></div>
+</div>
 
 <!-- 清单（[data-platform-view="list"]） -->
 <section class="card is-group">              <!-- cardHtml({ className: 'is-group', … }) -->
@@ -398,7 +400,7 @@ span.time-field
 
 ## 5. 现有复杂表单的迁移
 
-按控件量排序（2026-11-07 全站收口后实测，`page.html` 里的手写控件数已全部为 0；`scripts/test-console-static.mjs` 的 `BARE_CONTROL_BASELINE` 现在只留 0，任何页面再手写控件都会让门禁失败）：`plugins` **0**、`usage` **0**、`behaviors` **0**、`sessions` **0**、`operations` **0**、`access` **0**、`reference` **0**、`mcp` **0**、`skills` **0**、`overview` **0**、`social-v1` **0**、`social-v2` **0**、`scheduler` **0**、`persona` **0**、`slang` **0**。
+按控件量排序（2026-11-07 全站收口后实测，`page.html` 里的手写控件数已全部为 0；`scripts/test-console-static.mjs` 的 `BARE_CONTROL_BASELINE` 现在只留 0，任何页面再手写控件都会让门禁失败）：`plugins` **0**、`usage` **0**、`behaviors` **0**、`sessions` **0**、`operations` **0**、`access` **0**、`reference` **0**、`mcp` **0**、`skills` **0**、`overview` **0**、`social-v1` **0**、`social-v2` **0**、`scheduler` **0**、`persona` **0**。
 
 **试点选 `social-v2`**（最复杂，能验证规格是否够用），分两步走，避免一次改太多：
 
@@ -412,7 +414,7 @@ span.time-field
 >
 > 方式 A 的三个坑留作历史教训：`.settings-content > .row label` 的 `flex-basis:100px!important` 会把字段标题撑成 100px 高（已改 `:not(.field-label)`）；`appendChild` 后不要再 `remove()`；搬完控件再 `insertBefore` 会报 `HierarchyRequestError`。
 
-其余页面按「一页一次迁完」推进：`overview` → `scheduler` → `persona` → `social-v1` → `slang` → 小页面。
+其余页面按「一页一次迁完」推进：`overview` → `scheduler` → `persona` → `social-v1` → 小页面。
 
 > **2026-11-06 收口（方式 C：控件零手写）**：`social-v2/page.html` 里已经没有任何 `<input>/<button>/<select>/<textarea>`——顶部状态条、38 个工具开关、语音库面板、8 组动作行、保存栏、3 个长文本全部由 `fields.js` 的 `V2_FIELDS` + `renderFields` 生成。三条硬规则同时进静态检查：
 >
@@ -441,7 +443,7 @@ span.time-field
 | 2 | `components/form/` 内核（取值/校验/依赖/提交态）+ 16 个控件工厂 + 字段注解（说明/警告/危险/文档）+ 静态断言 | 2 天 | 临时演示页能把 16 种控件、日期与时间区间、字段注解、条件显示、跨字段校验全部跑通 |
 | 3 | `social-v2` 试点：第一步只换壳（请求体逐字节一致） | 1.5 天 | 25 条契约不变；`social-v2` 页三档截图一致；保存后 `/api/socialV2/config` 请求体与改前 diff 为空 |
 | 4 | `social-v2` 第二步：条件显示 + 字段校验 + 脏值提示 | 1 天 | 关掉条件字段后不参与提交；错误文案人话；离开前有提示 |
-| 5 | `overview` / `scheduler` / `persona` / `social-v1` / `slang` 顺序迁移 | 1.5–2 天 | 每页迁完跑一次契约与截图 |
+| 5 | `overview` / `scheduler` / `persona` / `social-v1` 顺序迁移 | 1.5–2 天 | 每页迁完跑一次契约与截图 |
 | 6 | `badge` / `tabs` / `empty-state` / `collapse`（可选） | 0.5–1 天 | 纯一致性收益 |
 
 合计约 7–8 个工作日；阶段 2 结束时给一次规格确认（有需要改的地方此时改最便宜）。

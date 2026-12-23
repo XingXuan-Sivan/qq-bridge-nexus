@@ -4,8 +4,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-// 独立发语音工具在仓库上一级（不在本仓库里）：位置解析与"不在时怎么跳过"走共享口径。
-import { hasVoiceTool, skipVoiceTool, voiceToolPath } from './voice-tool-locator.mjs';
 
 import { consolePageDirs, readConsoleSource } from './console-source.mjs';
 
@@ -24,22 +22,38 @@ const dups = [...new Set(ids.filter((v, i) => ids.indexOf(v) !== i))];
 ok(dups.length === 0, 'ID 唯一', dups.length ? `重复：${dups.join(', ')}` : `共 ${ids.length} 个`);
 
 console.log('## 视图 / 页面契约');
-const views = [...new Set([...html.matchAll(/data-view="([a-z0-9-]+)"/g)].map((m) => m[1]))].sort();
+// 侧栏导航现在只有一份数据源 js/nav.js 的 BUILTIN_NAV（插件项在它之后按 ui.menus 追加），
+// index.html 里不再有静态按钮，所以断言改读 nav.js 的字面量。
+const navSource = fs.readFileSync(path.join(ROOT, 'public', 'console', 'js', 'nav.js'), 'utf8');
+const navStart = navSource.indexOf('export const BUILTIN_NAV = [');
+const navLiteral = navSource.slice(navStart, navSource.indexOf('\n];', navStart));
+const navItems = [...navLiteral.matchAll(
+  /\{\s*view:\s*'([a-z0-9-]+)',\s*group:\s*'([a-z]+)',\s*label:\s*'[^']*',\s*icon:\s*'[^']*',\s*order:\s*(\d+)/g,
+)].map((m) => ({ view: m[1], group: m[2], order: Number(m[3]) }));
+ok(navItems.length === 12, '导航数据源可解析', `读到 ${navItems.length} 项`);
+const views = navItems.map((item) => item.view).sort();
 const pages = [...new Set([...html.matchAll(/data-page="([a-z0-9-]+)"/g)].map((m) => m[1]))].sort();
-ok(JSON.stringify(views) === JSON.stringify(pages), 'data-view 与 data-page 一一对应', `${views.length} 个：${views.join(', ')}`);
-// 导航按「管理 / 聊天行为 / 扩展」三组排列，组内顺序固定。
-const navHtml = html.slice(html.indexOf('<nav id="mainNav">'), html.indexOf('</nav>'));
-const groupLabels = [...navHtml.matchAll(/class="nav-label"[^>]*>([^<]+)</g)].map((m) => m[1]);
+// 插件页的容器由 app.js 按 /api/plugins 运行时注册，静态页面里没有它们。
+ok(JSON.stringify(views) === JSON.stringify(pages),
+  '每个静态导航都有同名页面（插件页由运行时注册）',
+  `导航 ${views.length} 个 / 页面 ${pages.length} 个`);
+const groupOrder = [...new Set(navItems.map((item) => item.group))];
+const groupLabels = groupOrder.map((key) => ({ admin: '管理', chat: '聊天行为', ext: '扩展' })[key]);
 ok(JSON.stringify(groupLabels) === JSON.stringify(['管理', '聊天行为', '扩展']),
   '导航按三组排列', groupLabels.join(' → '));
-const navOrder = [...navHtml.matchAll(/data-view="([a-z0-9-]+)"/g)].map((m) => m[1]);
-ok(JSON.stringify(navOrder) === JSON.stringify([
+ok(JSON.stringify(navItems.map((item) => item.view)) === JSON.stringify([
   'overview', 'sessions', 'config', 'platforms', 'operations',
-  'prompt-blocks', 'persona', 'memory', 'slang', 'scheduler',
+  'prompt-blocks', 'persona', 'scheduler',
   'plugins', 'skills', 'mcp', 'commands'
-]), '导航顺序固定（14 项）', navOrder.join(', '));
-ok(!/nav-group/.test(navHtml), '导航不再用折叠分组');
-ok(!/data-view="actions"/.test(navHtml) && !/data-page="actions"/.test(html), '导航与容器都不再有动作页');
+]), '导航顺序固定（12 项）', navItems.map((item) => item.view).join(', '));
+// 组内 order 必须严格递增，插件项才能稳定地落在系统项之间或之后。
+const orderOk = groupOrder.every((group) => {
+  const orders = navItems.filter((item) => item.group === group).map((item) => item.order);
+  return orders.every((value, index) => index === 0 || value > orders[index - 1]);
+});
+ok(orderOk, '组内 order 递增（插件项按 order 插入）');
+ok(!/nav-group/.test(html), '导航不再用折叠分组');
+ok(!/data-view="actions"/.test(html) && !/data-page="actions"/.test(html), '导航与容器都不再有动作页');
 
 console.log('## JS 语法');
 // 控制台脚本已全部外置为 ES 模块，index 里不再有内联 <script>，
@@ -69,40 +83,33 @@ console.log('## JS 语法');
 
 console.log('## 人格列表：工具栏 + 行内操作（P3）');
 ok(/id="roleToolbar"/.test(html), '列表卡顶部挂了工具栏宿主');
-ok(/tableToolbarHtml\(/.test(html) && /id: 'roleSearch'/.test(html) && /id: 'roleFilter'/.test(html) && /id="roleNew"/.test(html), '工具栏由表格组件生成（搜索 / 筛选 / 新建）');
-ok(/data-act="default"/.test(html) && /data-act="restore"/.test(html) && /data-act="delete"/.test(html), '行内操作：设为默认 / 重置 / 删除');
+ok(/tableToolbarHtml\(/.test(html) && /id: 'roleSearch'/.test(html) && /id="roleNew"/.test(html), '人格工具栏提供搜索和新建');
+ok(['edit', 'default', 'sync', 'delete'].every(name => html.includes("button('" + name + "'")), '行内操作：编辑 / 设为默认 / 同步 / 删除');
 ok(/function renderRoleList\(\)/.test(html), 'renderRoleList 已定义');
-ok(/roleFilter === 'local'/.test(html) && /roleFilter === 'provider'/.test(html) && /roleFilter === 'cached'/.test(html), '筛选区分内部 / 外部 / 缓存');
+ok(!html.includes('personaSaveAs') && !html.includes('roleFilter'), '人格卡只有一套编辑入口');
 ok(/roleQuery = e\.target\.value/.test(html), '搜索输入实时过滤');
 ok(!/id="roleInput"/.test(html) && !/roleSuggest/.test(html), '旧的人格切换输入框与候选下拉已移除');
-ok(!/roleDefaultsList/.test(html), '「恢复默认人格」独立面板已移除（并入列表行）');
+ok(!/roleDefaultsList/.test(html) && !html.includes("button('restore'"), '人格列表统一使用普通卡操作，不再提供出厂还原');
 
-console.log('## 语音图形界面的音量控件');
-if (!hasVoiceTool()) {
-  // 这一整段查的是独立工具自己的页面（voice.html），仓库里没有它。
-  skipVoiceTool('voice.html 的音量控件断言（volRange/volLabel/volReset/normBox/loudnessSel/previewBtn、滑块范围、事件绑定、前端 JS 可解析）');
-} else {
-  const voice = fs.readFileSync(voiceToolPath('public', 'voice.html'), 'utf8');
-  const ids = [...voice.matchAll(/\sid="([A-Za-z0-9_-]+)"/g)].map((m) => m[1]);
-  const dups = [...new Set(ids.filter((v, i) => ids.indexOf(v) !== i))];
-  ok(dups.length === 0, 'voice.html ID 唯一', dups.length ? `重复：${dups.join(', ')}` : `共 ${ids.length} 个`);
-  for (const id of ['volRange', 'volLabel', 'volReset', 'normBox', 'loudnessSel', 'previewBtn']) {
-    ok(ids.includes(id), `音量控件 ${id}`);
-  }
-  ok(/id="volRange"[^>]*min="10"[^>]*max="400"/.test(voice), '滑块范围 10%~400%');
-  ok(/volRange'\)\.addEventListener\('input'/.test(voice), '滑块 input 事件已绑定');
-  ok(/previewBtn'\)\.addEventListener/.test(voice), '试听按钮已绑定');
-  ok(/api\/preview/.test(voice), '试听调 /api/preview（听处理后的效果）');
-  ok(/body\.normalize = true/.test(voice) && /body\.volume = volValue\(\)/.test(voice), '发送时带上音量设置');
-  const scripts = [...voice.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
-  try { new Function(scripts[0]); ok(true, 'voice.html 前端 JS 可解析'); }
-  catch (e) { ok(false, 'voice.html 前端 JS 可解析', e.message); }
+console.log('## 媒体处理与试听');
+const mediaPage = fs.readFileSync(path.join(ROOT, 'public', 'console', 'pages', 'config', 'media-section.js'), 'utf8');
+for (const id of ['mediaProcessing', 'mediaComponents', 'mediaTrace', 'mediaPlayer', 'mediaLibrary']) {
+  ok(mediaPage.split(`id="${id}"`).length === 2, `媒体控件 ${id} 唯一`);
 }
+const avDir = path.join(ROOT, 'builtin-plugins', 'media-av');
+ok(mediaPage.includes('href="#plugins/media-av/console"'), '媒体处理提供托管工具管理入口');
+const avConfig = JSON.parse(fs.readFileSync(path.join(avDir, 'plugin.json'), 'utf8')).configSchema.properties;
+ok(avConfig.autoDownload.default === false, '默认只检测本机工具');
+ok(avConfig.volume.minimum === 10 && avConfig.volume.maximum === 400 && avConfig.volume.default === 100,
+  '音视频插件可调整音量为 10% 到 400%');
+ok(!/audioVolume|mediaFfmpeg|frameCount|frameWidth/.test(mediaPage), '工具参数只由音视频插件管理');
+const avPage = fs.readFileSync(path.join(avDir, 'console', 'page.js'), 'utf8');
+ok(['cardHtml(', 'dataTableHtml(', 'confirmBox('].every(part => avPage.includes(part)), '音视频页复用系统卡片、表格及确认弹窗');
+ok(mediaPage.includes('/api/config/media/library?id=') && mediaPage.includes('audio.play()'), '试听使用媒体库返回的处理结果');
 
 console.log('## fixture mock 覆盖');
 const fixture = fs.readFileSync(path.join(ROOT, 'scripts', 'console-ui-fixture.mjs'), 'utf8');
-ok(fixture.includes("case '/api/socialV2/voices'"), 'fixture mock 了 /api/socialV2/voices');
-ok(fixture.includes("case '/api/voice/send'"), 'fixture mock 了 /api/voice/send');
+ok(fixture.includes("case '/api/config/media/library'"), 'fixture 支持媒体素材库');
 
 console.log('## 路由与面包屑（B1–B3）');
 ok(/PAGE_STORAGE_KEY/.test(html) && /sessionStorage\.getItem\(PAGE_STORAGE_KEY\)/.test(html) && /sessionStorage\.setItem\(PAGE_STORAGE_KEY/.test(html), '当前页写入 sessionStorage（刷新兜底）');
@@ -120,9 +127,9 @@ ok(!/id="breadcrumbPage"/.test(html), '旧的纯文本面包屑 id 已移除');
 ok(/function positionConsoleSearch\(\)/.test(html) && /document\.body\.appendChild\(searchResults\)/.test(html), '搜索候选挂到 body（脱离 page-heading 层叠上下文）');
 ok(/\.search-results \{[\s\S]{0,240}?position:fixed/.test(html), '搜索候选改为 fixed 定位');
 
-console.log('## 页面片段（运行总览 / 技能 / MCP / 管理行为 / 访问 / 二代仿真 / 一代仿真 / 黑话词库 / 定时任务 / 用量与花费 / 人格与角色 / 调试与运维 / 会话与审批）');
+console.log('## 页面片段（运行总览 / 技能 / MCP / 管理行为 / 访问 / 二代仿真 / 一代仿真 / 定时任务 / 用量与花费 / 人格与角色 / 日志与运维 / 会话与审批）');
 const pageDirs = consolePageDirs(ROOT);
-const pilotIds = ['plugins', 'skills', 'mcp', 'commands', 'config', 'slang', 'scheduler', 'persona', 'operations', 'sessions', 'overview', 'prompt-blocks', 'platforms'];
+const pilotIds = ['plugins', 'skills', 'mcp', 'commands', 'config', 'scheduler', 'persona', 'operations', 'sessions', 'overview', 'prompt-blocks', 'platforms'];
 for (const id of pilotIds) {
   const page = pageDirs.find((entry) => entry.id === id);
   ok(!!page && !!page.html && !!page.css && !!page.js, `pages/${id}/ 有 page.html + page.css + page.js`);
@@ -131,19 +138,62 @@ for (const id of pilotIds) {
   // 卡片已改为 JS 生成（cardHtml）：标题可以来自 page.js；两条满足其一即可。
   ok(/<h2[\s>]/.test(fragment) || /cardHtml\(/.test(module), `pages/${id}/page.html 或 page.js 提供卡片标题`);
   ok(/export function init\(/.test(module), `pages/${id}/page.js 导出 init()`);
-  ok(!/class="card[\s"]/.test(fragment), `pages/${id}/page.html 不再手写卡片外壳（应交给 cardHtml）`);
+  // 页面片段的根只有一个：布局由 main 的纵向流负责，片段不再参与任何隐式网格。
+  ok(/^<!--[\s\S]*?-->\s*<div class="page">/.test(fragment.trimStart()) || /^<div class="page">/.test(fragment.trimStart()),
+    `pages/${id}/page.html 以单根 .page 开头`);
+  ok((fragment.match(/<div class="page">/g) ?? []).length === 1, `pages/${id}/page.html 只有一个 .page 根`);
+  ok(!/page-stack|span-all|class="grid"/.test(fragment), `pages/${id}/page.html 不再使用 page-stack / span-all / grid`);
+  // 静态内容卡允许手写 section.card（单卡片页面），但不允许附加任何栅格类。
+  const handCards = [...fragment.matchAll(/class="(card[^"]*)"/g)].map((m) => m[1]);
+  ok(handCards.every((value) => value === 'card'), `pages/${id}/page.html 手写卡片不带 span-all / 附加类（${handCards.join(' / ') || '无'}）`);
 }
+
+console.log('## 页面布局契约：section 是宿主，卡片在页面根里');
+const layoutCss = fs.readFileSync(path.join(ROOT, 'public', 'console', 'css', 'layout.css'), 'utf8');
+ok(!/class="grid"/.test(html), 'index.html 不再有历史遗留的 .grid 包裹层');
+ok(/main > section\[data-page\] \{[\s\S]{0,120}?display:\s*flex/.test(layoutCss), 'main 下每个页面 section 是纵向 flex 宿主');
+ok(/\.page,\s*\.stack-page \{[\s\S]{0,120}?display:\s*flex/.test(layoutCss), '.page / .stack-page 是纵向 flex 容器');
+const layoutDecls = layoutCss.replace(/\/\*[\s\S]*?\*\//g, '');
+ok(!/page-stack/.test(layoutDecls) && !/span-all/.test(layoutCss), 'layout.css 不再出现 page-stack / span-all');
+ok(!/display:\s*contents/.test(layoutCss), 'layout.css 不再用 display:contents 让片段参与外壳栅格');
+const embedRule = /body\.console-embed\s*\{([^}]*)\}/.exec(layoutDecls)?.[1] ?? '';
+ok(embedRule && !/display:\s*grid/.test(embedRule) && !/grid-template/.test(embedRule) && !/\bgap\s*:/.test(embedRule),
+  'console-embed 是零布局容器：不复用外壳栅格、不设间距');
+ok(!/body\.console-embed\s*>\s*\*/.test(layoutDecls), 'console-embed 不规定插件页子元素布局');
+const cardJs = fs.readFileSync(path.join(ROOT, 'public', 'console', 'components', 'card', 'card.js'), 'utf8');
+const formJs = fs.readFileSync(path.join(ROOT, 'public', 'console', 'components', 'form', 'form.js'), 'utf8');
+ok(!/span-all/.test(cardJs) && !/span-all/.test(formJs), 'card.js / form.js 不再输出 span-all');
+const configPageCss = fs.readFileSync(path.join(ROOT, 'public', 'console', 'pages', 'config', 'page.css'), 'utf8');
+ok(!/grid-column:\s*1\s*\/\s*-1/.test(configPageCss), 'config/page.css 不再用 grid-column 兜底（页面根已不参与网格）');
+
+// CSS 顶层不允许出现孤立声明：它们会被解析成下一条选择器的前缀，静默吞掉整条规则。
+const orphanCss = [];
+for (const file of fs.readdirSync(path.join(ROOT, 'public', 'console', 'pages'), { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => path.join('public', 'console', 'pages', entry.name, 'page.css'))) {
+  const cssPath = path.join(ROOT, file);
+  if (!fs.existsSync(cssPath)) continue;
+  const lines = fs.readFileSync(cssPath, 'utf8').split('\n');
+  let depth = 0;
+  lines.forEach((line, index) => {
+    const trimmed = line.trim();
+    if (depth === 0 && /^[a-z-]+\s*:\s*[^;{}]+;/.test(trimmed) && !trimmed.startsWith('/*')) orphanCss.push(`${file}:${index + 1}: ${trimmed}`);
+    for (const char of line.replace(/\/\*[\s\S]*?\*\//g, '')) {
+      if (char === '{') depth += 1;
+      else if (char === '}') depth = Math.max(0, depth - 1);
+    }
+  });
+}
+ok(orphanCss.length === 0, '没有页面 CSS 顶层孤立声明（会吞掉下一条规则）', orphanCss.slice(0, 3).join(' | ') || '无');
+
+console.log('## index.html 的页面宿主：清空、无栅格类');
 for (const id of pilotIds) {
   ok(new RegExp(`id="section-${id}" data-page="${id}"[^>]*>\\s*(?:<!--[\\s\\S]*?-->\\s*)?<\\/section>`).test(html), `index.html 的 #section-${id} 已清空（只留容器）`);
 }
 
 console.log('## 页面切入动画：只由壳层的路由表面驱动');
-const layoutCss = fs.readFileSync(path.join(ROOT, 'public', 'console', 'css', 'layout.css'), 'utf8');
 const routerSource = fs.readFileSync(path.join(ROOT, 'public', 'console', 'js', 'router.js'), 'utf8');
-// 页面宿主不能挂动画：过半页面是 .page-stack（display:contents），挂在宿主的动画不会生效。
-ok(/#mainContent\.is-entering > \.page-heading,[\s\S]{0,80}#mainContent\.is-entering > \.grid \{[\s\S]{0,80}animation:pageIn/.test(layoutCss),
-  '切入动画只有一个来源：#mainContent.is-entering 的页头 + 内容栅格');
-ok(!/\[data-page\]:not\(\[hidden\]\)\s*\{[^}]*animation/.test(layoutCss), '不再给页面宿主 [data-page] 挂切入动画');
+// 宿主是块级盒子后，动画可以挂在 section 上；页面自己仍然不许写 animation。
+ok(/#mainContent\.is-entering > \.page-heading,[\s\S]{0,100}#mainContent\.is-entering > section\[data-page\]:not\(\[hidden\]\) \{[\s\S]{0,80}animation:pageIn/.test(layoutCss),
+  '切入动画只有一个来源：#mainContent.is-entering 的页头 + section 宿主');
 ok(!/\.page-heading\s*\{[^}]*animation/.test(layoutCss), '页头不自带动画，跟随路由表面');
 ok(/classList\.remove\('is-entering'\)[\s\S]{0,160}?void surface\.offsetWidth[\s\S]{0,160}?classList\.add\('is-entering'\)/.test(routerSource),
   '切页时移除 → 回流 → 重新加上，动画才会重放');
@@ -307,7 +357,7 @@ console.log('## S6：平台详情按三问三标签（结论由接口下发）')
   ok(!/platformToolAllowedAt|declaredToolFlags/.test(sessionsJs), '页面不重复判定工具可用性');
   ok(!fs.existsSync(path.join(ROOT, 'src', 'session', 'tools.mjs')), '会话工具求交模块已删除');
 }
-console.log('## S7：会话详情三张常驻卡与 /profile 读口收口');
+console.log('## S7：会话详情四张常驻卡与 /profile 读口收口');
 {
   const sessionsJs = fs.readFileSync(path.join(ROOT, 'public', 'console', 'pages', 'sessions', 'page.js'), 'utf8');
   // 结论行与「行为」只读行都已删除：四条值各自在卡里，行为入口只在平台页。
@@ -318,7 +368,7 @@ console.log('## S7：会话详情三张常驻卡与 /profile 读口收口');
     '人格 + 提示合成一张卡，唤醒 + 准入共用一张表单栅格');
   ok(!/detailDisplayName/.test(sessionsJs), '显示名不再有表单字段（改走列表行的重命名弹窗）');
   ok(/data-rename-key/.test(sessionsJs) && /\/api\/session\/rename/.test(sessionsJs), '列表行提供唯一的改名入口');
-  ok(/collapseHtml\(\{[\s\S]{0,200}?id: 'session-links'/.test(sessionsJs), '关联（记忆 · 定时任务）降级成折叠卡');
+  ok(/title: '定时任务', variant: 'surface'/.test(sessionsJs) && !sessionsJs.includes('session-links'), '定时任务单独使用普通卡片');
   ok(/collapseHtml\(\{[\s\S]{0,200}?id: 'session-danger'[\s\S]{0,120}?className: 'detail-danger'/.test(sessionsJs),
     '危险操作默认收起，并带自己的样式钩子');
   ok(/agentHealthTag\(data\.health/.test(sessionsJs) && /agentHealthTag\(entry\.health, entry\.sessionId\)/.test(sessionsJs)
@@ -327,7 +377,7 @@ console.log('## S7：会话详情三张常驻卡与 /profile 读口收口');
   ok(!/data-detail-form="agent"/.test(sessionsJs) && !/对端权限|peerPermission|capabilityMatrix/.test(sessionsJs),
     '会话详情不再复述对端权限与能力档：正文在平台的「能力」里');
 
-  const bridgeJs = fs.readFileSync(path.join(ROOT, 'src', 'bridge.js'), 'utf8');
+  const bridgeJs = fs.readFileSync(path.join(ROOT, 'src', 'bridge-runtime.js'), 'utf8');
   ok(/health: getDshHealth\(key, sessionId\)/.test(bridgeJs) && !/dsh: getDshHealth/.test(bridgeJs),
     '/profile 与列表下发 health');
   ok(!/presets: dshPresetIds\.slice\(\)/.test(bridgeJs), '读口不再下发 presets');
@@ -358,7 +408,7 @@ console.log('## S9：模型目录不可用时按声明面兜底');
   ok(/platformModel/.test(detailJs) && !/declaredModelCatalog/.test(detailJs),
     '平台详情不再自带模型卡实现：只给挂载点与 id 前缀');
 
-  const bridgeJs = fs.readFileSync(path.join(ROOT, 'src', 'bridge.js'), 'utf8');
+  const bridgeJs = fs.readFileSync(path.join(ROOT, 'src', 'bridge-runtime.js'), 'utf8');
   ok(/registry, \.\.\.\(warnings\.length \? \{ warnings \} : \{\}\)/.test(bridgeJs),
     '平台配置写口把模型未校验的 warning 随响应下发');
   ok(/\['provider', 'model', 'reasoningEffort'\]\.some\(\(key\) => key in fields\)/.test(bridgeJs),
@@ -519,15 +569,21 @@ ok(/interactive: true/.test(pluginsPageJs), '清单卡片整卡可点进详情')
 ok(/detailPanelHtml\(/.test(pluginDetailJs) && /detailSectionHtml\(/.test(pluginDetailJs) && /detailCardsHtml\(/.test(pluginDetailJs)
   && /keyValueHtml\(/.test(pluginDetailJs) && /detailHeadHtml\(/.test(pluginDetailJs),
   '详情页是一张大卡：卡内按分区排，计数与短字段走小卡 / 键值网格，页头用 detail-head');
-ok(/const TABS = Object\.freeze\(\[[\s\S]{0,200}?id: 'overview'[\s\S]{0,200}?id: 'config'[\s\S]{0,200}?id: 'audit'/.test(pluginDetailJs)
-  && !/id: 'advanced'/.test(pluginDetailJs), '插件详情按概览 / 配置 / 审计三页（没有「高级」）');
+ok(/function tabsFor\(item\)/.test(pluginDetailJs)
+  && /id: 'overview'/.test(pluginDetailJs) && /id: 'config'/.test(pluginDetailJs)
+  && /id: 'detail'/.test(pluginDetailJs) && /id: 'console'/.test(pluginDetailJs)
+  && /id: 'audit'/.test(pluginDetailJs) && !/id: 'advanced'/.test(pluginDetailJs),
+  '插件详情按概览 / 配置 / 说明 / 界面 / 审计排（后两个按插件能力出现，没有「高级」）');
 const pluginFieldsJs = fs.readFileSync(path.join(ROOT, 'public', 'console', 'pages', 'plugins', 'fields.js'), 'utf8');
 ok(!/pluginPersist|PERSIST_FIELDS/.test(pluginDetailJs + pluginFieldsJs)
   && !/api\/plugins\/settings/.test(pluginDetailJs),
   '插件配置页不再有单独的「启用状态」区块（启停本身就是配置态，自动落盘）');
-ok(/data-plugin-config="\$\{esc\(plugin\.id\)\}"[\s\S]{0,160}?\$\{toggle\}/.test(pluginsPageJs)
+const cardActions = pluginsPageJs.slice(pluginsPageJs.indexOf('const actions = ['), pluginsPageJs.indexOf("].join('')"));
+ok(cardActions.indexOf('data-plugin-console=') > -1
+  && cardActions.indexOf('data-plugin-console=') < cardActions.indexOf('data-plugin-config=')
+  && cardActions.indexOf('data-plugin-config=') < cardActions.indexOf('toggle,')
   && /class="btn small danger" data-plugin-action="uninstall"/.test(pluginsPageJs),
-  '清单卡片：配置排在启停之前，卸载用项目自带的红边危险按钮');
+  '清单卡片动作依次是 界面 / 配置 / 启停 / 重载 / 卸载，卸载用项目自带的红边危险按钮');
 ok(/openPlugin\(configButton\.dataset\.pluginConfig, 'config'\)/.test(pluginsPageJs),
   '卡片上的「配置」直接落到详情页的配置标签');
 ok(/data-plugin-state="disable"/.test(pluginDetailJs) && /data-plugin-state="reload"/.test(pluginDetailJs)
@@ -541,6 +597,26 @@ ok(/actions = ''/.test(detailHeadModule) && /detail-head-aside/.test(detailHeadM
 const detailHeadCss = fs.readFileSync(path.join(ROOT, 'public', 'console', 'components', 'detail-head', 'detail-head.css'), 'utf8');
 ok(/detail-head-aside--solo/.test(detailHeadModule) && /\.detail-head-aside--solo[\s\S]{0,80}?padding-top/.test(detailHeadCss),
   '只有动作、没有徽标时动作行留在标题那一行，不跟着页头行上移');
+
+console.log('## 插件市场');
+const marketTabJs = fs.readFileSync(path.join(ROOT, 'public', 'console', 'pages', 'plugins', 'market-tab.js'), 'utf8');
+const pluginSettingsJs = fs.readFileSync(path.join(ROOT, 'public', 'console', 'pages', 'plugins', 'settings.js'), 'utf8');
+ok(/market-tab\.js/.test(pluginsPageJs) && /mountMarket\(/.test(pluginsPageJs), '插件页的市场面板走 market-tab.js');
+ok(/tabsHtml\(/.test(pluginsPageJs) && /initTabs\(/.test(pluginsPageJs) && /data-plugins-panel="market"/.test(pluginsPageJs),
+  '已安装 / 市场是页内两个标签，不是两条路由');
+ok(!/CATEGORIES|'memory'\s*,\s*'persona'|全部类别'[^\n]{0,80}'工具'/.test(marketTabJs),
+  '市场不写死分类枚举：分类来自索引里的实际取值');
+ok(!/item\.style\.display/.test(fs.readFileSync(path.join(ROOT, 'public', 'console', 'components', 'tile', 'tile.js'), 'utf8')),
+  '标签折叠用 hidden 属性：内联样式会被控制台的 CSP 拦掉');
+ok(/pagerHtml\(/.test(marketTabJs) && /tableToolbarHtml\(/.test(marketTabJs) && !/class="table-toolbar"|marketPrev|marketNext/.test(marketTabJs),
+  '市场分页复用 pagerHtml、工具栏复用 tableToolbarHtml（不手写分页与工具栏标记）');
+ok(/data-market-sources/.test(marketTabJs) && /data-market-source-add/.test(marketTabJs),
+  '索引源在工具栏按钮 + 弹窗里增删，标题由索引自己给出');
+ok(/activeSource \|\| sources\[0\]\.url/.test(marketTabJs),
+  '市场默认打开配置里的生效源，不是永远第一条');
+ok(/openPluginSettings\(/.test(pluginsPageJs) && /openPluginSettings/.test(pluginSettingsJs)
+  && !/安装插件|install-' \+ 'zip|data-plugin-zip/.test(pluginsPageJs),
+  '插件页不再有「安装插件」卡片：运行设置与市场工具都在插件设置弹窗里');
 
 console.log('## 组件层（3.2）');
 for (const name of ['message', 'table', 'modal', 'search-box', 'form']) {
@@ -691,9 +767,9 @@ ok(!/^\.status-badge \{/m.test(layerText['layout.css'] + layerText['base.css']),
 
 // 棘轮：social-v2 已清零，其余页面的手写控件数量只许下降；迁移一页就把基线改成该页的新值（最终全 0）。
 const BARE_CONTROL_BASELINE = {
-  slang: 0, overview: 0, plugins: 0, usage: 0,
+  overview: 0, plugins: 0, usage: 0,
   operations: 0, sessions: 10, behaviors: 0, mcp: 0, skills: 0,
-  config: 13, scheduler: 0, persona: 0, memory: 0,
+  config: 13, scheduler: 0, persona: 0,
 };
 const bareByPage = {};
 for (const page of consolePageDirs(ROOT)) {
@@ -771,7 +847,7 @@ ok(/export function initTimeFields/.test(timeJs), '时间字段组件导出 init
 ok(/initTimeFields/.test(routerJs), '路由器启动时调 initTimeFields');
 ok(html.includes('/console/components/time/time.css'), 'index.html 引入 time.css');
 ok(
-  schedFieldsJs.includes('id="schedQuietStart"') && schedFieldsJs.includes('data-time-native="schedQuietStart"') && schedFieldsJs.includes('class="field-unit">～'),
+  schedFieldsJs.includes("timeFieldHtml({ id: 'schedQuietStart'") && schedFieldsJs.includes("timeFieldHtml({ id: 'schedQuietEnd'") && schedFieldsJs.includes('class="field-unit">～'),
   '免打扰合并为「时间段 起始 ～ 结束」一行（时间字段组件）',
 );
 
@@ -786,7 +862,7 @@ for (const page of consolePageDirs(ROOT)) {
 ok(rowHacks.length === 0, `页面样式不覆盖 .field-row/.field-control 布局（${rowHacks.length} 处：${rowHacks.slice(0, 2).join(' | ')}）`);
 
 // 页面里用到的类名必须有样式定义；3 个历史遗留（未见任何 CSS/JS 使用）先进白名单，迁移该页时删掉。
-const LEGACY_UNDEFINED_CLASSES = new Set(['dsh-model-row', 'u-overflow-auto', 'role-defaults']);
+const LEGACY_UNDEFINED_CLASSES = new Set(['dsh-model-row', 'u-overflow-auto']);
 const cssFilesAll = [...['tokens', 'base', 'layout', 'grid', 'utilities'].map((name) => path.join(cssDir, `${name}.css`))];
 for (const name of fs.readdirSync(componentDir)) {
   const file = path.join(componentDir, name, `${name}.css`);
@@ -806,6 +882,33 @@ for (const page of consolePageDirs(ROOT)) {
   }
 }
 ok(undefinedClasses.length === 0, `页面类名都有样式定义（未定义 ${undefinedClasses.length} 个：${[...new Set(undefinedClasses)].slice(0, 4).join(', ')}）`);
+
+// 插件 Agent 会话：平台登记、key 形状与工作区可见性
+const bridgeSrc = fs.readFileSync(path.join(ROOT, 'src', 'bridge-runtime.js'), 'utf8');
+ok(bridgeSrc.includes("namespaces: { plugin: { direct: 'direct' } }"), '插件 Agent 会话登记为命名空间，不参与多平台判定');
+ok(bridgeSrc.includes('function pluginSessionKey('), '插件 Agent 会话有独立的 key 构造（plugin:direct:<插件>.<用途>）');
+ok(
+  /function deliverWakeV2\(key, reason, promptOpts = \{\}\) \{\n(\s*\/\/.*\n)?\s*const parsed = parseKey\(key\);/.test(bridgeSrc),
+  '唤醒投递按 key 的地址进上下文（多平台并存时也能组装 key）',
+);
+ok(
+  bridgeSrc.includes('internalWorkspace(pluginWorkspaceId(pluginId), pluginAgentLabel(pluginId, label), { hidden: false })'),
+  '插件 Agent 会话的工作区对用户可见',
+);
+
+// 用量图：没有平台的消耗必须单独成图例，不能静默堆进柱子里
+const usageSrc = fs.readFileSync(path.join(ROOT, 'public', 'console', 'pages', 'overview', 'usage.js'), 'utf8');
+ok(usageSrc.includes("pf ? platformLabel(pf) : '未归属'"), '用量图把无平台的消耗标成「未归属」');
+
+// 黑话插件：列表走精简字段，详情按需取，evidence 不进列表
+const slangSrcPath = path.join(ROOT, 'builtin-plugins', 'slang', 'index.mjs');
+const slangSrc = fs.readFileSync(slangSrcPath, 'utf8');
+ok(slangSrc.includes('entries.slice(offset, offset + limit).map(liteEntry)'), '黑话列表逐条走精简字段');
+ok(/const LIST_CHUNK = 200;/.test(slangSrc), '黑话列表按页下发（667 条一次全给会撞内核 256KB 上限）');
+const liteStart = slangSrc.indexOf('function liteEntry(');
+const liteBlock = slangSrc.slice(liteStart, slangSrc.indexOf('\n}', liteStart) + 2);
+ok(liteStart >= 0 && !/evidence/.test(liteBlock), '精简字段不携带 evidence（避免列表响应撞内核 256KB 上限）');
+ok(slangSrc.includes("path: '/entries'"), '黑话详情有按需取接口');
 
 console.log(bad === 0 ? '\n全部通过' : `\n${bad} 项失败`);
 if (bad > 0) process.exit(1);

@@ -11,7 +11,7 @@
  *   <dir>/tmp/                           下载中间态，启动时清空
  *   <dir>/index.json                     统计快照，缺失或损坏时按目录重建
  *
- * id 由字节的 sha256 前 16 位生成（`m_` + 16 位十六进制），同一份字节重复写入是幂等的。
+ * id 由会话作用域和内容摘要生成（`m_` + 16 位十六进制），同一份字节重复写入是幂等的。
  * 这里只存媒体本身与其来源标识，不存消息正文。
  */
 
@@ -145,7 +145,10 @@ export function createArtifactStore({ dir, maxBytes = MEDIA_STORE_MAX_BYTES, now
     if (!Buffer.isBuffer(bytes) || bytes.length === 0) throw new Error('工件必须有字节');
     if (!kind) throw new Error('工件必须有 kind');
     const sha256 = sha256Hex(bytes);
-    const id = `m_${sha256.slice(0, 16)}`;
+    const identity = origin.conversation
+      ? sha256Hex(Buffer.from(JSON.stringify([origin.platform, origin.account, origin.conversation, kind, sha256])))
+      : sha256;
+    const id = 'm_' + identity.slice(0, 16);
     const existing = await get(id);
     if (existing) return { id, path: existing.path, meta: existing.meta };
 

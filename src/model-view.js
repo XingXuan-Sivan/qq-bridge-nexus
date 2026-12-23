@@ -21,20 +21,12 @@ function isEmpty(value) {
   return value == null || value === '' || (Array.isArray(value) && value.length === 0);
 }
 
-function compactMedia(media, canResolveByMessage) {
+function compactMedia(media) {
   return media.map((item, index) => {
     if (!isRecord(item)) return item;
     const result = { kind: item.kind };
-    // A local seq is a bridge message handle accepted by the image tools:
-    // transport references never reach the model, only the handle and the
-    // platform's own caption. Forwarded nodes only have messageSeq and may not be
-    // locally resolvable, so their references travel along.
-    if (canResolveByMessage) {
-      result.index = index + 1;
-    } else {
-      const ref = isRecord(item.ref) ? item.ref : {};
-      if (Object.keys(ref).length > 0) result.ref = { ...ref };
-    }
+    result.index = index + 1;
+    if (item.mediaId) result.mediaId = item.mediaId;
     for (const key of ['origin', 'mime', 'name', 'summary', 'subType', 'bytes', 'width', 'height', 'durationMs']) {
       if (!isEmpty(item[key])) result[key] = item[key];
     }
@@ -64,8 +56,7 @@ export function compactModelMessage(message) {
     if (result[key] === false) delete result[key];
   }
   if (Array.isArray(result.media)) {
-    const canResolveByMessage = Number.isSafeInteger(message.seq) && message.seq > 0;
-    result.media = compactMedia(result.media, canResolveByMessage);
+    result.media = compactMedia(result.media);
   }
   // 合并转发是树：每一层的消息挂在 `nested[].messages` 上，压到本层就停会让
   // 嵌套层把 `plain`/`tail` 原样带进模型（正文重复一份）。逐层压，深度由桥接的 maxDepth 决定。

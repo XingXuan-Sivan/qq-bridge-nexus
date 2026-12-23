@@ -1,162 +1,86 @@
-# 调试与运维：日志、读口与运维动作（docs/spec/OPS_SPEC.md）
+# 日志与运维
 
-> 状态：📝 设计稿（2026-11-30），未动代码。
-> 本文只说「做成什么样、为什么这样」；任务拆分、依赖与判据见 [OPS_TASKS.md](../design/OPS_TASKS.md)。
-> 适用对象：改 `public/console/pages/operations/`、`src/observability/`、`src/bridge.js` 的日志与运维路由、`state/` 下日志与台账布局的改动。
+「日志与运维」按顺序提供「日志」「对话」「运维操作」。默认显示实时日志，点击「日志设置」查看占用、调整策略或清理文件。数据流与权限边界见[日志与对话设计](../design/LOGS_AND_CONVERSATIONS.md)，隔离回放和上线检查见[验收清单](../design/OPS_TASKS.md)。
 
-## 1. 现在有什么、缺什么
+## 先定位问题
 
-调试与运维页已经存在（`public/console/pages/operations/`，导航标题与说明在 `public/console/js/router.js:35`），但只有四张卡：活动日志（最近 100 条）、测试发送、后台控制端引导、桥接控制（重启 / 紧急关闭）。
+| 现象 | 从哪里开始 |
+| --- | --- |
+| 某次聊天没有回复 | 在「日志」按时间、平台和组件查找，点开事件查看同一回合、同一会话或前后 15 秒。先看是否准入，再看调度、模型和平台回执 |
+| 启动就退出，桥接控制台无法打开 | 查看控制中心「日志」里的 Nexus 启动批次，或直接查看 `state/logs/nexus/` 下最新批次。独立启动也会留下加载错误、标准输出和标准错误 |
+| 托管服务的输出太吵、中文乱码 | 在控制中心「日志 → 日志设置」选择该服务，关闭终端跟随，或调整输入编码后重启该服务。关闭跟随仍会采集 |
+| 磁盘占用过高 | 在「日志设置」看容量、保留天数、封段状态和剩余空间。点击「清理」核对范围后确认。对话记录单独保留 |
 
-活动日志的实现是「状态接口里塞一个字符串」：`GET /api/status` 返回 `activity` 字段，`public/console/js/app.js:72-73` 把它整块写进 `<pre id="activity">`。文本来自 `state/qq-activity.log`（`src/bridge.js:335` 的 `ACTIVITY_LOG`，`src/bridge.js:792` 的 `appendActivityLog = createCappedLogger(ACTIVITY_LOG, 500)`），读取在 `src/bridge.js:427`。
+### 连续请求失败时
 
-日志本身分三类载体，各有各的保留策略：
+同一会话中，用户直接提问遇到模型错误时，桥接只提示一次「暂时无法回复，请稍后再试。」。后台任务、静默回合和已有回复的回合不会追加这条提示。在「日志 → 筛选」选择 `model.error` 查看错误码和原因。相同会话和原因的首次失败立即记录，持续失败按分钟汇总，恢复时记录 `model.recovered`。
 
-| 载体 | 例子 | 谁写 | 保留方式 |
-| --- | --- | --- | --- |
-| `state/*.log` 纯文本 | `bridge.log`（`src/bridge.js:336`）、`qq-activity.log` | 桥接进程内 | `createCappedLogger(file, maxLines)`（`src/bridge.js:1741`）按**行数**封顶：活动 500 行、桥接 2000 行 |
-| `state/logs/*.log` 按天分文件 | `platform-20261130.log`、`bridge-20261130.log`、`snowluma-20261130.log`、`service-soulkit-20261130.log` | `src/launcher/managed-process*.mjs`、`src/launcher/control-center.mjs` | 每天一个新文件，无总量上限 |
-| `state/*.jsonl` 台账 | `turn-log`、`turn-archive`、`prompt-budget`、`token-usage`、`tool-calls`、`scheduling`、`presence`、`outbound`、`outbox-failures`、`plugin-audit`、`dispatcher-shadow` | 各模块 | 行数封顶（2000 / 5000 / 40000 不等），`turn-archive` 按字节 8 MB |
+每条新消息照常按会话名单、静默设置和调度规则处理。比如账户充值后，下一位用户的有效提问就能直接得到回答。模型完成回合后，该会话下次遇到错误可再次提醒。仅收到请求受理回执不能说明回复成功。是否已提醒只记录在内存中，结束会话或重启后清除。
 
-由此带来四个具体问题：
+## 谁采集，谁保存
 
-1. **同一个问题要在三个地方手工拼**。想知道「这条消息为什么没回」，得先 `grep` `bridge.log` 找 key，再去 `turn-log.jsonl` 找 `turnId`，再去 `turn-archive.jsonl` 看回复形态，三个文件的时间格式还不一样。
-2. **`activity` 字符串是第二套真相**。它只有 500 行、只能整块看、不能按会话筛，而且和 `bridge.log` 记的是同一批事件的不同侧面。
-3. **`state/` 根目录成了堆放场**：约 30 个 `audit*.log`（最大 3.2 MB）、20 多张 `.png` 截图、`tmp-*.mjs` / `probe-*.mjs` 一次性脚本、5 个 0 字节的 `scheduler.json.*.tmp`、`persona-cache.json.tmp-*`、`config.json.bak2-*`。真正的运行期日志反而在 `state/logs/`。
-4. **没有一处能回答「现在健康吗」**：磁盘占用、最近错误、门禁结果、连接状态分散在四个页面。
+独立启动使用 `npm start` 或 `node src/bridge.js`。入口运行轻量记录进程，在加载 `src/bridge-runtime.js` 前接好两条输出流和专用 IPC。控制中心托管时，直接启动业务进程，自己承担采集和落盘。每个运行批次只有一个正常写入者。业务进程的专用通道断开时可启用应急日志段。
 
-## 2. 从问题倒推
+控制中心负责自己和托管子进程的输出。它能在 Nexus 停止时查询历史，也能只读查看同一安装中独立启动的 Nexus。其他项目自身另写的文件仍归原项目管理。控制中心不扫描它们的数据目录。Nexus 无权查询或清理其他服务。
 
-日志系统化最容易走偏成「设计一套漂亮的日志框架」。这个项目是单进程、无框架、本机自用，框架的收益远小于读口的收益。所以顺序反过来：先问「要回答什么问题」，每个问题对应一个具体读口，读口需要什么再倒推写口要怎么记。
+| 相对安装目录 | 内容与归属 |
+| --- | --- |
+| `state/logs/nexus/<runId>/` | 桥接、插件、MCP、调度与模型事件，另含进程双流 |
+| `state/logs/control-center/<runId>/` | 控制中心自身的运行日志 |
+| `state/logs/services/<source>/<runId>/` | 每个被托管服务的输出，以稳定来源标识隔离 |
+| `state/logs/conversations/messages.sqlite` | 本机对话记录，由桥接写入和管理 |
+| `state/logs/traces/` | `turn-log.jsonl`、`turn-archive.jsonl`、`prompt-budget.jsonl` 和各自轮转文件 |
+| `state/logs/audit/<source>/` | `admin`、`plugins`、`control-center` 独立的审计记录 |
+| `state/logs/archive/<fingerprint>/` | 可选的旧日志离线副本，不计入运行日志轮转 |
 
-| 用户会问的问题 | 靠什么回答 | 需要写口补什么 |
-| --- | --- | --- |
-| 这条消息为什么没回？ | 时间轴按 `key` 串起：入站 → 唤醒 → 决策 → 发送 → 收尾 | 每一段都带 `key` 与 `turnId` |
-| 为什么这轮这么慢？ | 回合体检：`steps`、`toolCalls`、`promptChars`、起止时间 | 已有（`turn-log` / `turn-archive`） |
-| 为什么报错？ | 日志文件卡 + 「现在」卡的最近错误 | 错误行统一带 `source` 与 `code` |
-| 这段话为什么不像它？ | 回合体检的回复形态（分条、超长、总结腔、主持人腔） | 已有（`turn-archive`） |
-| 现在健康吗？ | 「现在」卡 + 诊断包 | 磁盘占用与门禁结果可读 |
+运行日志分区的 `policy.json` 记录采集和打印策略。每次运行使用时间与随机标识生成新目录，`writer.pid` 记录写入者。使用递增的 `000001.jsonl` 等文件顺序追加，封段后发布 `.jsonl.index`，含时间范围、分级计数、稀疏偏移和筛选候选组合。下次启动检查同来源未封段，确认原写入者退出后重建索引，保留残缺原行，查询时报告缺口。
 
-结论：**先做读口（只读、零风险），再规范写口（有风险，要改运行期代码）**，最后才做运维动作与诊断包。
+收件箱、人格、插件业务数据、用量账本 `state/token-usage.jsonl`和审批独立保存。审计与追踪虽然放在统一目录下，仍使用专用读写和保留规则。运行日志清理、查询和导出不会遍历这些文件。
 
-## 3. 页面：再加四张卡
+## 按会话查看对话
 
-沿用现有卡片与表格组件（`components/card/card.js`、`components/table/`、`components/toolbar/`），不新增样式类——活动日志的 `.activity-log` 已经够用。六张卡的顺序按「看 → 查 → 做」排：
+在桥接控制台打开「对话」，按平台、类型或会话名查找，点击「查看对话」。弹窗定位到最近消息，向上翻看更早的记录。时间为本机记录时间。发出表示平台已受理，无法据此判断对方是否已读。
 
-| # | 卡片 | 内容 | 数据来源 | 交互 |
-| --- | --- | --- | --- | --- |
-| 1 | 现在 | 进程模式、连接状态、活跃会话数、最近 3 条 error、磁盘占用 | `GET /api/status`（现有）+ `GET /api/ops/diagnose`（新增） | 每 5 秒刷新；点错误行跳时间轴 |
-| 2 | 时间轴 | 跨来源合并的事件流，一行一条 | `GET /api/ops/timeline` | 来源多选、会话 key、`turnId`、级别、时间窗（15m / 1h / 24h / 7d）；分页 100 条；点行开右侧抽屉看同 `turnId` 的相邻事件 |
-| 3 | 回合体检 | 三张表：按叫醒原因的回不回、回复形态、提示词类别字数与折叠占比 | `GET /api/ops/turns` | 时间窗切换；点行看单回合详情（`turn-archive` 整行 + 同 `turnId` 的 `prompt-budget` 行） |
-| 4 | 日志文件 | 按来源与日期看原始日志 | `GET /api/ops/logs` | 来源下拉（bridge / activity / platform / snowluma / soulkit）、日期、tail（100 / 500 / 2000）、关键字过滤、下载 |
-| 5 | 诊断包 | 版本、commit、门禁结果、各类计数、TopN 错误、磁盘占用 | `GET /api/ops/diagnose` | 「导出诊断包」生成 zip |
-| 6 | 运维动作 | 现有四个（测试发送 / 重启 / 紧急关闭 / 引导 AI）+ 三个新的（轮转日志 / 清理 state 根 / 重连平台） | `POST /api/ops/action` | 每个都要二次确认；破坏性动作执行前先跑一次 `dryRun` 把清单显示出来；执行后写一条 `ops.action` 事件 |
+对话列表展示已准入并记账的实时与补收消息、平台已受理的发送回执。无法确认送达或已失败的尝试只在变更读取中可见。按会话与平台消息标识去重，撤回后移除原记录，保留无正文和作者的撤回标记。页面文本含引用和媒体占位符，最多 65,536 个 UTF-16 码元。库内保留结构化消息段和可用的媒体描述，不复制附件。
 
-现有的活动日志卡（`section-activity`）由时间轴卡取代：`activity` 字段在页面上保留一个只读摘要，但不再作为主视图。`/api/status` 的 `activity` 字段本身**暂时不动**（它还被总览页用），改动它属于「写口规范化」批次，见 §5。
+记录含会话标识、发言者和聊天正文，按明文敏感数据保护本机目录及其备份。读写时每小时至多检查一次，清理超过 30 天的记录。运行日志的查询、导出和清理均不读取对话库。
 
-## 4. 读口 API
+桥接管理端调用 `POST /api/ops/conversations`。发送 `{}` 获取按最近活动排序的 `rows`，发送 `{key,limit?,before?}` 或 `{key,limit?,after?}` 获取单个会话的 `messages`。向前翻页用 `before`，为空表示已到开头。向后续读用 `after`，两个游标互斥。Agent 不能调用此接口。插件权限和字段见[插件契约](PLUGIN_KERNEL.md)。
 
-四个读口 + 一个动作口。全部只认控制台令牌（`x-console-token`），**不进 AI 令牌白名单**（对照 `src/bridge.js` 里 `/api/admin/shutdown` 的注释：「只接受控制台令牌，AI 令牌在白名单关卡就被 403」）。路径一律 `/api/ops/` 前缀，未启用返回 404，沿用 [HTTP_BOUNDARY.md](./HTTP_BOUNDARY.md) §2 的语义。
+## 记录与终端
 
-```
-GET  /api/ops/timeline?since=1h&sources=bridge,activity,turn&key=&turnId=&level=&limit=100&cursor=
-GET  /api/ops/logs?source=bridge&date=2026-11-30&tail=500&grep=&download=0
-GET  /api/ops/turns?days=7&reason=&json=0
-GET  /api/ops/diagnose
-POST /api/ops/action   { action: 'rotate' | 'clean-state' | 'reconnect', dryRun: true }
-```
+每条记录有来源 `source`、运行批次 `runId`、批内序号 `seq`、唯一 `id` 和续读游标 `cursor`。`ts` 和 `observedAt` 是采集时间，`time` 是能识别出的源时间，`offset` 记录本地分钟偏移。`channel` 区分 `event`、`stdout`、`stderr`。`component`、`event`、`level`、`message` 和 `attributes` 供筛选与关联。`raw` 保留经过清洗的进程输出，`printed` 标记已提交终端打印的行。
 
-**统一事件行**（时间轴与抽屉共用）：
+- 运行事件与进程输出按时间合并。向上滚动时保留当前位置，到顶自动加载历史。点击「回到底部」接收积压记录。默认「常规级别」展示 INFO 及以上和未知级别。要查看已保留的诊断记录，可选「全部级别」，或按组件、事件、关键词查找。需要在场采样时先开启 `presence` 组件的临时调试或使用 TRACE，再按 `presence` 筛选。
+- 默认打印 INFO 及以上。交互终端用本地日期、毫秒、时区、级别、来源、组件与消息，支持 `NO_COLOR`。文本和网页保留消息内换行，续行缩进。重定向默认每行一个 JSON 对象，解析后可取得完整多行正文。WARN 及以上走标准错误，可指定单流。业务诊断可只落盘。指定组件的临时调试持续 15 分钟。
+- 托管服务默认采集、不跟随打印。自动识别 JSON 和常见时间、级别前缀，也可选择文本或 JSON 解析。无法确定时保留 UNKNOWN。stderr 仅表示通道。每条流独立增量解码，支持 UTF-8、GB18030、Big5 和 Shift_JIS。合并回车进度，退出时冲洗无换行尾行。
+- 插件的 Agent 任务异常可按组件 `agent-task` 和插件筛选。要追踪后续任务，在「日志设置 → 高级设置」将临时调试组件设为 `agent-task`，保存后再按组件查询。发送、受理、运行、完成和正常取消仅在调试级别采集。完整记录中的 `taskRef` 为执行号短码，`purpose` 为用途，`elapsedMs` 为自任务开始的累计毫秒数。执行失败、回执未知、失效或会话异常会在常规级别提示，连续同类故障汇总，成功后提示一次恢复。详见[事件分级](../design/LOGS_AND_CONVERSATIONS.md#事件由产生它的模块解释)。
+- 运行事件包含 `inbound.admission`、`scheduling.<kind>`、`presence`、`turn.accepted`、`turn.first`、`tool`、`turn.settled`、`delivery.receipt`、`outbound`、`split-merges`、`outbox-failures`、`mcp.<id>`、`plugin.output` 和 `model.error`。点击日志行查看事件摘要。展开「关联日志」后可查前后 15 秒、同一会话前后 10 分钟或同一回合的记录，范围限于同一来源和启动批次。展开「完整记录」可查看 JSON。回合视图按已有标识列出各阶段时间，未记录的阶段不会推断为失败。尚未建立回合的准入和调度从会话视图查找。桥接控制台可从回合跳转到用量、提示词结构，从插件输出进入对应插件审计。业务事件的 `key` 和 `sessionId` 使用摘要。
+- 先移除控制序列并遮蔽已知凭据，再分发到文件、终端和网页。结构化字段剔除正文、请求参数和凭据。进程文本可能仍含私人内容，分享前请复核。二进制输出省略，超长行截断并标记。队列有上限，慢盘、断管或强制结束可能产生缺口，检查丢弃数、错过打印数、最后写入与写入错误。
 
-```js
-{ at: 1795972903494, source: 'turn', level: 'info', code: 'turn.settle',
-  key: 'qq:group:1047096216', turnId: 'a2599ab0-…', text: 'replied 3 条 / 步数 4 / 提示词 3325 字' }
-```
+## 查询与管理
 
-- `at` 毫秒时间戳；`source` 取 `bridge` / `activity` / `platform` / `session` / `inbox` / `outbox` / `scheduler` / `plugin` / `memory` / `prompt` / `console` / `turn`；`level` 取 `debug` / `info` / `warn` / `error`；`code` 是点分小写（`prompt.fold`、`inbox.hydrate`、`turn.settle`），用于过滤与统计；`key` / `turnId` 可能为 `null`。
-- 合并规则见 §6。`cursor` 是上一页最后一条的 `at` + 序号，避免 offset 分页在追加写时错位。
-- `text` 是给人看的摘要，**不含消息正文**。
+Nexus 和控制中心各自鉴权。控制中心使用 `x-control-token`，桥接控制台用自己的登录会话或 `x-console-token`。Agent 身份不能调用这些操作。来源从允许的分区中选择，客户端不提交文件路径。策略更新、确认清理和导出前先写审计。
 
-**日志文件口**返回 `{ lines: string[], total, truncated }`；`download=1` 时按 `text/plain` 返回附件（`Content-Disposition: attachment`），文件名带来源与日期。可读文件白名单由后端固定枚举（`bridge.log`、`qq-activity.log`、`state/logs/{platform,bridge,snowluma,service-soulkit}-YYYYMMDD.log`），**不接受任意路径**——这条与静态资源守卫同源，避免再开一个文件读口。
+以下接口均为 `POST /api/ops/logs/<操作>`，请求使用 JSON。
 
-**动作口**必须带 `dryRun`：`dryRun: true` 只返回将会发生什么（要删哪些文件、要断开哪些连接），前端先把清单显示出来，用户点「确定」再发 `dryRun: false`。执行结果统一 `{ ok, done: [...], skipped: [...] }`，并写一条 `ops.action` 事件进时间轴。
+| 操作 | 输入和结果 |
+| --- | --- |
+| `storage` | 可选 `source`，返回可见来源、批次、策略、写入状态、可写性、分段、占用和可用空间 |
+| `choices` | 可选 `source`、`runId`。`entries` 的每项依次为组件、事件名、平台、插件。Nexus 另返回已登记的 `platforms` 和 `plugins` |
+| `query` | 可按 `source/runId/component/level/channel/event/platform/plugin/key/turnId` 及 `search`、毫秒时间 `start/end` 筛选。`minLevel` 是最低级别，`attribute` 与字符串 `value` 精确匹配记录属性。默认最新 200 条，`limit` 最大 500。`before` 向前翻页，`cursor` 衔接实时流，`gap` 提醒缺口或扫描上限 |
+| `live` | 同一筛选条件加 `cursor`，或 `Last-Event-ID`。用带凭据的 fetch 读取 SSE，短连接到期后从最后游标续接 |
+| `export` | 同查询条件，最新优先，流式导出最多 10,000 条 JSONL |
+| `policy` | `source` 和 `policy`，带上读取时的 `revision`，冲突时重新打开设置后重试 |
+| `cleanup/preview` | `source` 和毫秒截止时间 `until`，返回可清理的封段数、字节数和短期令牌 |
+| `cleanup/confirm` | 同一身份、来源、时间及 `token`。60 秒内确认，清单变化需重新预览，返回删除段数、字节和跳过数 |
 
-## 5. 写口：一行日志长什么样
+更新部署后检查桥接和控制中心各自的 `storage` 和 `query` 请求能否返回数据，再检查 `live` 是否收到首帧。若普通状态接口正常、日志接口返回 404，先确认对应进程已加载当前版本。更新控制中心需在空闲时退出并恢复它托管的服务。修复后重新打开「日志」订阅。网络短暂中断时阅读器会从游标续读。
 
-现在的 `createCappedLogger(file, maxLines)` 有两个问题：按行数封顶对体积不可预测（`presence.jsonl` 已经 9.9 MB，两个文件 19.9 MB），且五个调用点的阈值各不相同（500 / 2000 / 5000 / 40000）没有任何依据。
+按 UTC 日界与 16 MiB 目标大小分段。默认保留 7 天，Nexus 256 MiB，控制中心与其他服务每个 64 MiB，其他服务合计 256 MiB。每分钟检查，超额从旧的已封段回收。当前写入段、未确认完整性的段和本记录器正在读取的段受保护。容量是回收目标，活跃写入可能暂时超过。
 
-改成按字节轮转的统一写法：
+## 切换与离线归档
 
-```js
-// src/observability/logger.mjs
-export function createRollingLogger({ file, maxBytes = 8 * 1024 * 1024, keep = 3, now = Date.now });
-export function redact(text);                    // 抹令牌、手机号、绝对路径里的用户名
-logger.emit({ level, source, code, message, fields });   // 人读行 +（warn/error 时）结构化行
-```
-
-一行人读日志的形状：
-
-```
-2026-11-30T17:59:04.512+08:00 warn  prompt.fold  style 折叠（12h 内没变） wakes=3 fp=8f3a1c…
-```
-
-四段固定：ISO 时间、级别、`code`、消息；`k=v` 追加在末尾，值里有空格用双引号。`code` 同时写进结构化行，于是「按 `code` 统计 TopN 错误」不需要解析文本。
-
-结构化行写 `state/events.jsonl`，默认**只写 `warn` 与 `error`**，以及显式标记的关键事件（`turn.settle`、`ops.action`、`plugin.load`）。理由是体积：按当前每天约 800 回合估算，全量结构化会到 20 MB/天，只写关键事件约 1–3 MB/天。
-
-`redact()` 处理四类：32 位以上十六进制串（会话令牌）、`sk-` 开头的密钥、11 位手机号、`C:\Users\<名字>` 里的用户名。**不写进日志的内容**：消息正文、令牌明文、人格卡全文、图片二进制。已有 `scripts/check-ops-redaction.mjs`（批次 D 新建）在门禁里守这条。
-
-迁移方式遵循 [DEVELOPMENT_RULES.md](./DEVELOPMENT_RULES.md)：不做兼容层。`bridge.log` 与 `qq-activity.log` 一次性移到 `state/logs/` 并改名（`bridge-YYYYMMDD.log`、`activity-YYYYMMDD.log`），旧路径直接不存在；读口只认新路径。
-
-## 6. 三个来源怎么合并成一条时间轴
-
-| 来源 | 原始形态 | 归一化 |
-| --- | --- | --- |
-| `state/logs/*-YYYYMMDD.log` | launcher 写的原始行（无级别） | 整行当 `text`，`level` 按首词猜（`error`/`warn`/`WARN`/`失败` → 对应级别），`code` 置 `raw` |
-| `state/logs/bridge-*.log` | `localClock() [bridge] 正文`（`src/bridge.js:1843`） | 去前缀；`code` 从正文首个英文标识符提取，取不到置 `raw` |
-| `state/*.jsonl` 台账 | 每行一个 JSON | 按台账类型映射：`turn-log` → `turn.settle`（`key`/`turnId` 现成）、`prompt-budget` → `prompt.wake`、`outbox-failures` → `outbox.fail`（`error` 级）、`plugin-audit` → `plugin.audit`、`tool-calls` → `tool.call`（`debug` 级，默认不显示） |
-
-`key` 与 `turnId` 是串联的锚：`turn-log.jsonl` 两者都有，`turn-archive.jsonl` 两者都有，`prompt-budget.jsonl` 只有 `key`，`bridge.log` 两者都没有但正文里常出现 `key`——用正则捞，捞不到留 `null`。**抓不到就不硬凑**：时间轴允许某一列是空的，比拼错更强。
-
-## 7. 运维动作
-
-| 动作 | 做什么 | 风险 | 留痕 |
-| --- | --- | --- | --- |
-| 测试发送 | 现有：往指定会话发一条测试消息 | 低 | 已写 `outbound.jsonl` |
-| 重启桥接 | 现有：`POST /api/restart` | 中 | `bridge.log` |
-| 紧急关闭 | 现有：回到 L0 群友模式 | 高（不可撤销） | `plugin-audit.jsonl` + `bridge.log` |
-| 引导 AI | 现有：往指定会话投递一条后台提醒 | 低 | `scheduling.jsonl` |
-| 轮转日志 | 把当前日志切片归档，空文件重开 | 低 | `ops.action` |
-| 清理 state 根 | 按白名单删历史产物 | 中（误删风险） | `ops.action` + 清单 |
-| 重连平台 | 断开并重建用户平台连接 | 中（会话可能中断） | `platform` 级事件 |
-
-「清理 state 根」的白名单只含：`audit*.log`、根目录 `*.png`、`tmp-*.mjs`、`probe-*.mjs`、`*.tmp`（且长度为 0）、`config.json.bak*`。`state/logs/`、`state/inbox/`、`state/sessions/`、`state/media/` 与所有 `*.jsonl` 台账**不在清理范围**——它们是数据，不是垃圾。
-
-## 8. 代价与影响
-
-- **磁盘**：结构化行控制在 1–3 MB/天；轮转从「行数」改「8 MB × 3 份」，`presence.jsonl` 由 19.9 MB 降到 16 MB 上限。
-- **性能**：`emit` 每次多一次大小检查。用「每 200 条或每 60 秒检查一次」降频，单次开销可忽略。
-- **代码面**：`createCappedLogger` 五处调用点全部替换（`src/bridge.js` 的 activity / bridge / scheduling / outbound / presence / tool-calls），一处漏改就会有两个轮转实现并存，所以批次 B 的门禁要 `grep -n "createCappedLogger" src/` 为 0。
-- **页面**：多四张卡，复用现有组件；不新增 CSS 类，不新增页面。
-- **风险一（隐私）**：诊断包会把配置摘要带出去，必须脱敏 + 二次确认，且 `check-ops-redaction.mjs` 在门禁里跑。
-- **风险二（两套真相）**：`/api/status.activity` 与时间轴并存期间，两个地方的数字可能不一致。处置：批次 A 完成后，`/api/status.activity` 改为「时间轴最近一条」的摘要（同一个函数算），彻底消除第二套口径。
-- **风险三（范围蔓延）**：日志「系统化」很容易膨胀成「告警、采样、远程上报、日志搜索语法」。这些都不在本方案内，见 §11。
-
-## 9. 验收口径
-
-1. 时间轴能按一个 `turnId` 串起至少 5 类事件（入站、唤醒、工具、发送、收尾），且同一 `key` 的相邻回合能连续翻页。
-2. 日志文件卡能读 `bridge` / `activity` / `platform` 三种来源，能按关键字过滤，能下载；传入白名单外的路径返回 404 且不回显路径。
-3. 回合体检页的数字与 `node scripts/audit-prompt-behavior.mjs --json` 的输出逐项相同（同一份数据、同一个聚合函数）。
-4. `GET /api/ops/diagnose` 返回版本、commit、四道门禁结果、各类计数、磁盘占用，全程 < 200 ms。
-5. 诊断包解开后，`grep` 不含会话令牌、手机号、`C:\Users\<名字>`；不含任何消息正文。
-6. `scripts/ops-clean-state.mjs --dry-run` 列出待删清单，`--apply` 后仅白名单文件消失，`state/logs/` 与 `*.jsonl` 数量不变。
-7. `grep -n "createCappedLogger" src/` 结果为 0，六个调用点全部走 `createRollingLogger`。
-8. `scripts/test-agent-token-guard.mjs` 增加断言：`/api/ops/` 全部不在 AI 令牌白名单内。
-
-## 10. 不做什么
-
-- 不引入日志库（pino / winston）：单进程、无框架，一个 60 行的轮转器足够，引库只会多一层转译。
-- 不做远程上报与告警推送：本机自用，先把「看得见」做好；将来要接通知，接口留在 `emit` 里即可。
-- 不做采样与热更新日志级别：日志量本来就小，采样会让「为什么没回」缺证据。
-- 不改 [HTTP_BOUNDARY.md](./HTTP_BOUNDARY.md) 的三条规则：新读口在它之下，不另开一条路径穿越的口子。
-- 不把 `state/*.jsonl` 台账改成日志：它们是数据（回合、预算、花费），日志是过程；两者混在一起会让「清日志」变成「删数据」。
+1. 停止写入，备份状态目录并检查磁盘空间。新入口首次取得单实例锁后，将识别出的回合、提示词追踪和两条审计链连同数字轮转文件移入对应分区。冲突时停止，人工核对后再启动。不会合并审计链。
+2. 普通旧日志原件留在原处，运行时不再续写或兼容查询。需要离线副本时运行 `node scripts/archive-runtime-logs.mjs` 预览文件、体积、跳过项和清单指纹。预览不创建副本。
+3. 核对范围和空间后运行 `node scripts/archive-runtime-logs.mjs --export <清单指纹>`。只转换列入清单的普通文件。检查 `manifest.json` 中的哈希、重复标记和无效行计数。文件变化或同批次已存在时拒绝发布。原件不会删除，未完成的 `partial-` 目录和离线副本需要单独核对。

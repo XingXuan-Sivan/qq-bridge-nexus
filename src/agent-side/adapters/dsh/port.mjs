@@ -18,20 +18,13 @@ import {
   AgentCapabilityError,
 } from '../../port.mjs';
 import { unwrap } from './client.mjs';
+import { archiveOwnedSession } from './owned-session.mjs';
 
-// 工作区缓存：同一根目录复用同一个执行体工作区（键是根目录，核心不认识 workspaceId）。
-const workspaceCache = new Map();
-
-/**
- * 把 `{code, message}` 或裸字符串归一成中立错误形状。
- * 内核侧（agentErrorCode / isSessionNotFoundError / describeAgentError）只读这两个字段，
- * 因此必须保证它们是字符串而不是 DSH 的 error 对象本身。
- */
 function normalizeAgentError(error) {
   if (!error) return null;
   if (typeof error === 'string') return { code: '', message: error };
   const code = String(error.code ?? '');
-  return { code, message: String(error.message ?? code ?? '') };
+  return { code, message: String(error.message ?? code) };
 }
 
 /**
@@ -51,6 +44,8 @@ function toPromptResult(response) {
       const command = result.value?.command;
       return {
         ok: true,
+        accepted: result.value?.accepted === true,
+        ...(result.value?.accepted === false ? {rejected:true} : {}),
         isCommand: command !== undefined && command !== null,
         commandText: String(command?.text ?? ''),
         error: null,
@@ -114,6 +109,8 @@ export function createDshPort({ client, instance = 'dsh', approvals = new Map() 
     throw new Error('createDshPort: 缺少 RPC 客户端');
   }
   if (!(approvals instanceof Map)) throw new Error('createDshPort: approvals 必须是 Map');
+  // 工作区 ID 只属于当前连接实例。
+  const workspaceCache = new Map();
   const agentId = String(instance ?? 'dsh');
   const sessionIdOf = (ref) => normalizeSessionRef(ref, agentId).sessionId;
   /** 斜杠命令通道缺失时的话术统一在这里，免得每个方法各写一遍。 */
@@ -124,6 +121,14 @@ export function createDshPort({ client, instance = 'dsh', approvals = new Map() 
   };
 
   return {
+    // 0.2.2-rc.2 session.create 仅可选预设，远程 read 只描述组成。
+    // 预设名、空 MCP 表及审批拒绝都不能证明没有继承的工具或上下文。
+    taskPolicy: () => ({
+      noTools:false, isolatedContext:false, visibleWorkspace:true, acceptance:true,
+      reason:'DSH 当前接口无法验证工具全部禁用和上下文隔离，受限任务已停用',
+    }),
+    inputModalities: () => ['text', 'image'],
+    archiveOwnedSession: proof=>archiveOwnedSession(client,proof),
     // ── 核心（任何平台都必须有）────────────────────────────────────────────
 
     /**
@@ -182,13 +187,14 @@ export function createDshPort({ client, instance = 'dsh', approvals = new Map() 
     /**
      * 建会话（幂等由调用方保证，本方法只建一次）。
      *
-     * `params` 原样透传：`workspaceId` / `agentPreset` / `cwd` / `mcpServers` 都是
-     * 建会话时的合法输入，内核里没有哪一项是 DSH 专属的。
+     * 0.2.2 的 SessionCreateRequest 支持 workspaceId 或 cwd、agentPreset 与 sessionId。
+     * 不能指定 mcpServers，预设加载的工具由应用管理。
      */
     async ensureSession(params = {}) {
       const response = await client.sessions.create(params ?? {});
       const value = unwrap(response, 'sessions.create');
-      return { sessionId: String(value?.sessionId ?? ''), raw: response };
+      return { sessionId: String(value?.sessionId ?? ''),
+        ...(value?.agentPreset ? { agentPreset:value.agentPreset } : {}), raw: response };
     },
 
     /**
@@ -197,10 +203,11 @@ export function createDshPort({ client, instance = 'dsh', approvals = new Map() 
      * 传输级失败（401、网络、超时）照旧抛异常 —— 那不是「平台拒绝受理」，
      * 而是「这次调用根本没到」。两者的处理路径不同，不能混在同一个 `ok` 里。
      */
-    async prompt(ref, { content, mode = 'queue', requestId } = {}) {
+    async prompt(ref, { content, mode = 'queue', requestId, task, signal } = {}) {
+      if (task) throw new AgentCapabilityError(agentId, 'task', 'prompt');
       const payload = { sessionId: sessionIdOf(ref), mode, content };
       if (requestId) payload.requestId = String(requestId);
-      return toPromptResult(await client.sessions.prompt(payload));
+      return toPromptResult(await client.sessions.prompt(payload,signal));
     },
 
     /** 取消当前回合并清空排队工作。 */
@@ -232,6 +239,7 @@ export function createDshPort({ client, instance = 'dsh', approvals = new Map() 
         sessionId: sessionIdOf(ref),
         title: String(title ?? ''),
       });
+      if (raw?.result?.ok === false) unwrap(raw, 'session.rename');
       return { raw };
     },
 

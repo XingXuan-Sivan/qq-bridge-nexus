@@ -21,14 +21,14 @@ export const INBOX_DEFAULT_LIMIT = 50;
 /** 事件种类。`edit` / `recall` 是状态变更，不单独唤醒；`notice` 是桥接写给模型看的出站失败回执。 */
 export const INBOX_KINDS = ['message', 'edit', 'recall', 'reaction', 'presence', 'member', 'digest', 'notice'];
 /** body 段种类（语义段，不是平台消息链）。 */
-export const INBOX_SEGMENT_TYPES = ['text', 'image', 'voice', 'video', 'file', 'sticker', 'forward', 'json', 'notice'];
+export const INBOX_SEGMENT_TYPES = ['text', 'image', 'face', 'audio', 'voice', 'video', 'file', 'sticker', 'forward', 'json', 'notice'];
 
 const DIGEST_FILE = 'digests.jsonl';
 const CURSOR_FILE = 'cursor.json';
 const DAY_FILE_RE = /^events-(\d{4}-\d{2}-\d{2})(?:-(\d+))?\.jsonl$/;
 
 function dirOfKey(rootDir, key) {
-  // `qq:group:903621673` → `<root>/qq/group/903621673`：钥匙本身就是天然分片。
+  // `qq:group:100000006` → `<root>/qq/group/100000006`：钥匙本身就是天然分片。
   const parts = String(key ?? '').split(':').filter(Boolean);
   if (!parts.length) throw new Error('inbox: key 不能为空');
   const safe = parts.map((part) => part.replace(/[^A-Za-z0-9._-]/g, '_'));
@@ -74,7 +74,7 @@ function normalizeSegment(segment) {
   if (!INBOX_SEGMENT_TYPES.includes(type)) return null;
   const out = { type };
   if (typeof segment.text === 'string') out.text = segment.text;
-  for (const field of ['url', 'name', 'size', 'mime', 'width', 'height', 'durationMs', 'count', 'summary']) {
+  for (const field of ['mediaId', 'kind', 'name', 'size', 'mime', 'width', 'height', 'durationMs', 'count', 'summary']) {
     if (segment[field] !== undefined && segment[field] !== null) out[field] = segment[field];
   }
   return out;
@@ -180,6 +180,9 @@ export function createInbox({
     } catch {
       entry.cursor = null;
     }
+    const revocations = readLines(path.join(keyDir, 'revoked-media.jsonl'));
+    entry.revoked = new Set(revocations.map(item => item.message));
+    entry.revokedSeqs = new Set(revocations.map(item => item.seq).filter(Number.isSafeInteger));
     state.set(key, entry);
     return entry;
   }
@@ -204,6 +207,11 @@ export function createInbox({
     const rows = readLines(target.file);
     if (!rows.length) return;
     const keepLast = rows.at(-1).seq;
+    // 折叠后仍需逐条屏蔽被撤回的原话。保留顺序、游标和其余人的摘要。
+    const heads = rows.filter(row => row.kind === 'message').map(row => ({
+      text: (row.body ?? []).filter(seg => seg.type === 'text').map(seg => seg.text).join(''),
+      origin: { ...row.origin, seq:row.seq },
+    })).filter(item => item.text).slice(0,8);
     const digest = {
       seq: rows[0].seq,
       at: Number(rows.at(-1).at) || now(),
@@ -213,11 +221,8 @@ export function createInbox({
       fromSeq: rows[0].seq,
       toSeq: keepLast,
       count: rows.length,
-      heads: rows
-        .filter((row) => row.kind === 'message')
-        .map((row) => (row.body ?? []).filter((seg) => seg.type === 'text').map((seg) => seg.text).join(''))
-        .filter(Boolean)
-        .slice(0, 8),
+      heads: heads.map(item=>item.text),
+      headOrigins: heads.map(item=>item.origin),
     };
     appendLine(path.join(entry.dir, DIGEST_FILE), digest);
     entry.digests.push(digest);
@@ -243,8 +248,15 @@ export function createInbox({
     const event = normalizeInboxEvent(raw, { seq, at });
     if (!event) return null;
     const file = activeDayFile(entry, at);
-    appendLine(file, event);
-    const bytes = Buffer.byteLength(`${JSON.stringify(event)}\n`);
+    // 私有来源与消息同寿命，读事件时只返回公开元数据。
+    const record = { ...event };
+    if (raw.sources?.length) record.sources=raw.sources;
+    if (raw.messageId!=null || raw.quoteRefs?.length) {
+      record.origin = { message:raw.messageId==null ? null : String(raw.messageId),
+        ...(raw.quoteRefs?.length ? {quotes:raw.quoteRefs,plain:raw.plain} : {}) };
+    }
+    appendLine(file, record);
+    const bytes = Buffer.byteLength(`${JSON.stringify(record)}\n`);
     entry.seq = event.seq;
     entry.count += 1;
     entry.bytes += bytes;
@@ -260,6 +272,12 @@ export function createInbox({
     return event.seq;
   }
 
+  function replacement(entry, origin, seq) {
+    if (origin?.message!=null ? entry.revoked.has(origin.message) : entry.revokedSeqs.has(seq)) return '[消息已撤回]';
+    if (origin?.quotes?.some(ref=>entry.revoked.has(ref))) return origin.plain || '[引用已撤回]';
+    return null;
+  }
+
   function listSince(key, seq, { limit = INBOX_DEFAULT_LIMIT, respectCursor = true } = {}) {
     const entry = load(key);
     const cursor = cursorOf(entry);
@@ -269,14 +287,25 @@ export function createInbox({
     for (const digest of entry.digests) {
       if (digest.toSeq <= floor) continue;
       if (out.length >= cap) break;
-      out.push(digest);
+      const {headOrigins,...visible}=digest;
+      if (headOrigins) {
+        visible.heads=digest.heads.map((text,i)=>replacement(entry,headOrigins[i],headOrigins[i]?.seq) ?? text);
+      }
+      out.push(visible);
     }
     for (const day of entry.days) {
       if (day.lastSeq <= floor) continue;
       for (const row of readLines(day.file)) {
         if (row.seq <= floor) continue;
         if (out.length >= cap) break;
-        out.push(row);
+        const { sources, origin, ...event } = row;
+        const text=replacement(entry,origin,row.seq);
+        if (text!=null) event.body=[{type:'text',text}];
+        if (sources?.length && entry.revoked.size) {
+          const blocked = new Set(sources.filter(ref => revoked(key, ref.scope.message)).map(ref => ref.mediaId));
+          event.body = event.body.filter(part => !blocked.has(part.mediaId));
+        }
+        out.push(event);
       }
       if (out.length >= cap) break;
     }
@@ -373,5 +402,33 @@ export function createInbox({
     return rows.sort((left, right) => right.bytes - left.bytes);
   }
 
-  return { append, listSince, digest, cursor, advanceTo, stats, dir: root };
+  function revoked(key, message) {
+    return load(key).revoked.has(String(message));
+  }
+
+  function revoke(key, message, seq) {
+    const entry = load(key);
+    if (!message || revoked(key, message)) return;
+    entry.revoked.add(String(message));
+    // 旧事件没有 origin，只有仍在会话缓冲中可准确定位的序号可用于补证。
+    const matched=Number.isSafeInteger(seq) && seq>0;
+    if (matched) entry.revokedSeqs.add(seq);
+    appendLine(path.join(entry.dir, 'revoked-media.jsonl'), { message: String(message), ...(matched?{seq}:{}) });
+  }
+
+  function findMedia(key, mediaId, { messageId, index } = {}) {
+    const byId = /^m_[a-f0-9]{32}$/.test(mediaId);
+    if (!byId && (mediaId || !messageId || !Number.isSafeInteger(index) || index < 1)) return null;
+    for (const day of load(key).days.slice().reverse()) {
+      for (const row of readLines(day.file).reverse()) {
+        const ref = row.sources?.find(item => item.scope?.conversation === key && (byId
+          ? item.mediaId === mediaId
+          : item.scope.message === String(messageId) && item.scope.index === index));
+        if (ref) return revoked(key, ref.scope.message) ? null : ref;
+      }
+    }
+    return null;
+  }
+
+  return { append, revoked, revoke, findMedia, listSince, digest, cursor, advanceTo, stats, dir: root };
 }

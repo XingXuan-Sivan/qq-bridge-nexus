@@ -107,11 +107,11 @@ test('② 控制中心管理接口平台子进程：启动、概览出现账号�
     fake.heartbeat();
     st = await until(async () => { const s = await api(cc.port, T, 'GET', '/api/state'); return s.body.platform.overview?.counts.accountsReady === 1 && s; }, 5000, '账号收发就绪');
     assert.equal(st.body.platform.overview.accounts[0].account, 'qq:10001');
-    const logs = await api(cc.port, T, 'GET', '/api/logs?source=platform&after=0');
-    assert.ok(logs.body.lines.some((l) => l.text.startsWith('{"pl":1') && l.text.includes('接口平台已启动')), '平台结构化日志进入控制中心');
+    const logs = await api(cc.port, T, 'POST', '/api/ops/logs/query', {});
+    assert.ok(logs.body.rows.some((l) => (l.raw ?? l.message).startsWith('{"pl":1') && (l.raw ?? l.message).includes('接口平台已启动')), '平台结构化日志进入控制中心');
     const pdata = fs.readFileSync(path.join(pdir, 'data-token'), 'utf8').trim(); // 测试自己读来断言；控制中心不读
     assert.ok(!st.body.platform.overview.instances.some((i) => JSON.stringify(i).includes(fake.token)), '概览不外露上游令牌');
-    assert.ok(!logs.body.lines.some((l) => l.text.includes(pdata)), '控制中心日志里没有平台数据令牌');
+    assert.ok(!logs.body.rows.some((l) => (l.raw ?? l.message).includes(pdata)), '控制中心日志里没有平台数据令牌');
 
     // 受限转发：账号桥接开关可以；任意管理路径不行
     const off = await api(cc.port, T, 'POST', '/api/platform/accounts/qq:10001/bridge', { enabled: false });
@@ -207,7 +207,7 @@ test('③ 桥接 viaPlatform：自愈只认平台端点，不扫描 SnowLuma 目
     assert.equal(r.token, p.platform.tokens.data);
     assert.equal(r.wsUrl, null, '不会带回 SnowLuma 的真实 WS 端点');
     assert.equal(r.wsToken, null, '不会带回 SnowLuma 的真实 WS 令牌');
-    const bridgeSrc = fs.readFileSync(path.join(root, 'src', 'bridge.js'), 'utf8');
+    const bridgeSrc = fs.readFileSync(path.join(root, 'src', 'bridge-runtime.js'), 'utf8');
     // P7 第四步：跟随开关的判定搬进 upstream/snowluma-conn-update.mjs，bridge 只负责把 viaPlatform 传进去。
     const connUpdateSrc = fs.readFileSync(path.join(root, 'src', 'upstream', 'snowluma-conn-update.mjs'), 'utf8');
     assert.match(
@@ -222,7 +222,7 @@ test('③ 桥接 viaPlatform：自愈只认平台端点，不扫描 SnowLuma 目
   }
 });
 
-test('④ 控制中心页面契约：两个顶部大标签、切换不发请求、令牌不进 localStorage、SnowLuma 启停仍只在用户点击', () => {
+test('④ 控制中心页面契约：日志与桥接共用入口、标签组件不管理网络、令牌不进 localStorage、SnowLuma 启停仍只在用户点击', () => {
   const html = fs.readFileSync(path.join(root, 'public', 'control-center', 'index.html'), 'utf8') + '\n' + fs.readFileSync(path.join(root, 'public', 'control-center', 'app.js'), 'utf8');
   assert.match(html, /role="tablist" aria-label="模块"/);
   assert.match(html, /id="tab-bridge"[^>]*aria-controls="panel-bridge"/);
@@ -230,10 +230,16 @@ test('④ 控制中心页面契约：两个顶部大标签、切换不发请求�
   for (const v of ['overview', 'instances', 'accounts', 'logs', 'settings']) assert.match(html, new RegExp(`id="ptab-${v}"`), `接口平台子区域 ${v}`);
   // 不再是左右双栏
   assert.ok(!/grid-template-columns:\s*1fr 1fr/.test(html), '不使用左右双栏布局');
-  const tabsFn = html.slice(html.indexOf('function makeTabs'), html.indexOf('// ── 日志视图'));
+  const tabsFn = html.slice(html.indexOf('function makeTabs'), html.indexOf('const client = logClient'));
   assert.ok(tabsFn.length > 100);
   assert.ok(!/api\(|fetch\(|setInterval|new WebSocket|EventSource/.test(tabsFn), '标签切换不发请求、不建连接、不加定时器');
-  assert.equal((html.match(/setInterval\(/g) ?? []).length, 2, '全页只有两组轮询定时器');
+  assert.match(html,/id="tabBridgeDot"><\/span>日志/);
+  assert.equal((html.match(/class="bigtab"/g) ?? []).length, 3);
+  const panel = html.slice(html.indexOf('id="panel-bridge"'),html.indexOf('id="panel-platform"'));
+  assert.match(panel,/id="ccViewer"/);
+  assert.match(panel,/id="bridgeToggle"/);
+  assert.equal((html.match(/setInterval\(/g) ?? []).length, 1, '只轮询状态，日志统一订阅');
+  assert.match(html,/client\.follow\(/);
   assert.ok(!/localStorage\.setItem\([^)]*[Tt]oken/.test(html) && !/pref\.set\([^)]*[Tt]oken/.test(html), '令牌不进 localStorage');
   assert.match(html, /sessionStorage\.setItem\('ccToken'/);
   assert.match(html, /尚未提供/, '未实现的平台标注「尚未提供」');
@@ -388,8 +394,8 @@ test('⑧ 平台里默认生成的 SnowLuma 实例（没有目录也没有令牌
     const insts = st.body.platform.overview.instances;
     assert.equal(path.resolve(insts.find((i) => i.id === 'snowluma-main').upstream.homeDir), path.resolve(snowDir));
     assert.equal(insts.find((i) => i.id === 'snowluma-mine').upstream.homeDir, '', '用户自己配了令牌的实例不动');
-    const logs = await api(cc.port, T, 'GET', '/api/logs?source=platform&after=0');
-    assert.ok(logs.body.lines.some((l) => l.text.includes('已自动补上目录')), '在平台日志里说明做了什么');
+    const logs = await api(cc.port, T, 'POST', '/api/ops/logs/query', {});
+    assert.ok(logs.body.rows.some((l) => (l.raw ?? l.message).includes('已自动补上目录')), '在平台日志里说明做了什么');
   } finally {
     await cc.shutdown('test');
     await snow.close();

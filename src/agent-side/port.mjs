@@ -30,6 +30,8 @@ export const AGENT_PORT_GROUPS = Object.freeze({
   workspace: Object.freeze(['ensureWorkspace']),
   compact: Object.freeze(['compactSession']),
   maintenance: Object.freeze(['rebuildSession', 'healSession']),
+  // 必须显式声明。投递前验证独占会话、模型、工作区和有效隔离，提交后按请求号查证。
+  task: Object.freeze(['verifyTaskSession', 'readTask']),
 });
 
 /** 所有能力位（顺序即控制台与诊断里的展示顺序）。 */
@@ -105,22 +107,26 @@ export const AGENT_EVENT_KINDS = Object.freeze([
  * 公共字段 `{ kind, sessionId }`；平台有回合编号时带上 `turn`（DSH 有，ACP 没有），
  * 收集器按 `turn` 分组、缺省按会话分组。其余字段按 kind：
  *
- *   turn-start  无附加字段。收到它才会建收集器 —— 其余事件不建，否则重连补发的
+ *   turn-start  `{ expectsInput?:true }` 表示输入事件会回显投递标识。收到它才会建收集器，
+ *               其余事件不建，否则重连补发的
  *               半截事件会留下永不收尾的收集器，而「会话是否繁忙」正是按它判断的。
- *   text        `{ delta }`：分片与整句都合法，收集器负责累加。
+ *   text        `{ delta, final?, interrupted?, model?, provider? }`。分片与整句都合法，收集器负责累加。
  *   reasoning   `{ delta }`。
- *   tool        `{ callId, name, phase:'start'|'update'|'end', args?, summary?, ok?, error? }`。
+ *   tool        `{ callId, name, phase:'start'|'update'|'end', args?, summary?, ok?, error?, contextMaintenance? }`。
+ *               适配器仅可在平台内置的上下文压缩开始及匹配的明确成功结果上设置 contextMaintenance。
  *   permission  `{ requestId, callId, name, toolKind, reason, options }`：平台在等内核决定。
  *   question    `{ requestId, questions }`。
  *   usage       `{ turn, step, retry, seq, at, model, provider, usage }`：一次模型调用的用量样本。
  *               `retry` 由适配器按平台的重试信号算出，账本不再自己维护重试轴。
- *   notice      `{ notice, ... }`：平台说了件内核不一定关心的事（模型切换 / 流错误 / 模式变更）。
+ *   notice      `{ notice, ... }`。专用会话使用 `notice:'prompt-input'` 的 turn、requestId 核对输入。
+ *               其他通知包括模型切换、流错误与模式变更。
  *   compaction  `{ trigger:'agent'|'request', status?:'in_progress'|'completed', compactionId? }`：
  *               会话上下文被压缩（长历史被换成了摘要）。`agent` 是平台自己做的（适配器翻译
  *               平台通知，如 ACP 的 `compaction_update`），`request` 是桥接调 `compactSession`
  *               得到的回执。内核只认 `completed`：那时历史才真的被替换，长文本台账必须失效。
  *               平台没有这类通知时可以不产出 —— 能力差异由适配器声明，不伪造事件。
- *   turn-end    `{ reason: { kind:'completed'|'error'|'aborted', error? } }`。
+ *   turn-end    `{ reason: { kind:'completed'|'error'|'aborted', error? }, unconfirmed? }`。
+ *               只有明确完成且没有 unconfirmed 标志的回合可以交付专用会话答复。
  *   snapshot    `{ model?, baseline?: { tokenUsage, asOfSeq }, records }`：会话开场快照，
  *               `records` 是同形状的归一事件数组，只用于喂账本与重建进行中的回合。
  *
@@ -180,7 +186,7 @@ export function methodCapabilityOf(method) {
 /**
  * 把一份「实现」包成带能力闸门的 port。
  *
- * - `capabilities` 缺省 = 全部能力位（实现方可以只给子集，未给的那几组会自动变成抛错桩）；
+ * - `capabilities` 缺省 = 除受限任务外的能力位（实现方可以只给子集，未给的那几组会自动变成抛错桩）；
  * - 每个未声明的方法都**存在**，调用时抛 `AgentCapabilityError` —— 这样报错能说清「缺哪个能力」，
  *   而不是让调用方撞上 `TypeError: not a function`（那种错误无法区分平台不支持与写错名字）；
  * - 返回值冻结：port 是运行期共享对象，调用方改它等于改所有人的契约。
@@ -199,7 +205,7 @@ export function methodCapabilityOf(method) {
  *   ACP 的能力位来自 `initialize` 回执，进程启动时并不存在；用函数才能让同一份 port
  *   在「未连接 → 已连接」之间自然演进，而不是被冻结在构造时那一刻。
  */
-export function createAgentPort({ id, label = '', capabilities = AGENT_PORT_CAPABILITIES, impl } = {}) {
+export function createAgentPort({ id, label = '', capabilities = AGENT_PORT_CAPABILITIES.filter(c => c !== 'task'), impl } = {}) {
   const platformId = String(id ?? '').trim();
   if (!platformId) throw new Error('createAgentPort: 缺少 id');
   if (!impl || typeof impl !== 'object') throw new Error(`createAgentPort: ${platformId} 缺少实现`);
@@ -231,6 +237,21 @@ export function createAgentPort({ id, label = '', capabilities = AGENT_PORT_CAPA
   if (typeof capabilities !== 'function') declaredNow();
 
   const port = { id: platformId, label: label || platformId };
+  // 能力查询不建会话。即使平台不支持 task，也允许给出无法验证的具体原因。
+  port.taskPolicy = () => impl.taskPolicy?.() ?? { reason:'平台未提供受限任务隔离证明' };
+  // 仅承诺按逻辑请求隔离、整组替换、请求结束自动撤销的执行体可开启。
+  port.requestSystem = (ref) => {
+    if (!ref?.instance || !ref.sessionId) return false;
+    try { return impl.requestSystem?.(ref) === true; } catch { return false; }
+  };
+  port.inputModalities = () => impl.inputModalities?.() ?? [];
+  // 支持可逆归档且能逐轮查证请求的实现才提供此方法。普通 close 不满足这个契约。
+  if (typeof impl.archiveOwnedSession === 'function') {
+    port.archiveOwnedSession = (proof) => {
+      if (!declaredNow().includes('session')) throw new AgentCapabilityError(platformId,'session','archiveOwnedSession');
+      return impl.archiveOwnedSession(proof);
+    };
+  }
   // 用 getter 而不是数据属性：能力位是活的，赋值时拿到的快照会立刻过期。
   Object.defineProperty(port, 'capabilities', {
     enumerable: true,

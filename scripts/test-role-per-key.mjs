@@ -135,7 +135,7 @@ const readRoleFile = (h) => {
 
 test('② 注入：各会话拿到自己的卡；不挂卡的会话没有角色；穿越名字读不到外面的文件', async () => {
   await withHarness(async (h) => {
-    const gsid = await h.ensureSession(GROUP);
+    let gsid = await h.ensureSession(GROUP);
     await h.ensureSession(OWNER);
     // 老状态文件：两个会话都用全局卡
     assert.match(h.buildWakePromptV2(GROUP, 'timeout'), /当前角色：甲鱼/);
@@ -187,7 +187,7 @@ test('② 注入：各会话拿到自己的卡；不挂卡的会话没有角色�
 
 test('③ 刷新只针对卡变了的会话；控制台接口；AI 调不了', async () => {
   await withHarness(async (h) => {
-    const gsid = await h.ensureSession(GROUP);
+    let gsid = await h.ensureSession(GROUP);
     const osid = await h.ensureSession(OWNER);
     h.roleRefresh.markSeen(GROUP, gsid, h.currentRoleFingerprintV2(GROUP));
     h.roleRefresh.markSeen(OWNER, osid, h.currentRoleFingerprintV2(OWNER));
@@ -221,13 +221,18 @@ test('③ 刷新只针对卡变了的会话；控制台接口；AI 调不了', a
       assert.equal(r.json.refresh.woke, 1, '只唤醒一个会话');
       assert.equal(h.wakeScheduler.stateOf(GROUP).reason, 'roleRefresh');
       assert.equal(h.wakeScheduler.stateOf(OWNER).state, 'idle', '私聊没被唤醒（它等自己的下次唤醒）');
-      assert.match(h.buildWakePromptV2(OWNER, 'timeout'), /<persona>\n角色卡已更新：/);
+      assert.match(h.buildWakePromptV2(OWNER, 'timeout'), /<persona>\n【当前角色】/);
       h.roleRefresh.markSeen(OWNER, osid, h.currentRoleFingerprintV2(OWNER));
       assert.equal(readRoleFile(h).role, '甲鱼', '全局不动');
       // 「立即」这一枪是当场投递的：新卡就在这次唤醒里，所以在投递记录里找，而不是等下一次唤醒。
-      const delivered = h.calls.prompts.map((p) => JSON.stringify(p)).join('\n');
-      assert.ok(delivered.includes('角色卡已更新：'), '群这次唤醒就带上了新卡');
-      assert.ok(!h.buildWakePromptV2(OWNER, 'timeout').includes('角色卡已更新：'), '私聊不带');
+      const nextSession = await h.ensureSession(GROUP);
+      assert.notEqual(nextSession, gsid, '换角必须隔离旧会话');
+      gsid = nextSession;
+      for (let retry = 0; retry < 50 && !h.calls.prompts.some(p => p.sessionId === gsid); retry++)
+        await new Promise(resolve => setTimeout(resolve, 20));
+      const delivered = h.calls.prompts.filter(p => p.sessionId === gsid).map((p) => JSON.stringify(p)).join('\n');
+      assert.ok(delivered.includes('乙鱼'), '群这次唤醒就带上了新卡');
+      assert.ok(!h.buildWakePromptV2(OWNER, 'timeout').includes('【当前角色】'), '私聊不带');
       clearWake(GROUP);
       h.roleRefresh.markSeen(GROUP, gsid, h.currentRoleFingerprintV2(GROUP));
 
@@ -255,12 +260,15 @@ test('③ 刷新只针对卡变了的会话；控制台接口；AI 调不了', a
       assert.equal(h.wakeScheduler.stateOf(GROUP).state, 'idle', '群没被唤醒');
       clearWake(OWNER);
 
-      // 改名跟随、删除改成不挂卡
+      // 改名跟随，在用卡需要先解除分配
       const rn = await call(port, '/api/roles/rename', { method: 'POST', body: { from: '乙鱼', to: '丙鱼' } });
       assert.equal(rn.status, 200, rn.body);
       assert.equal(readRoleFile(h).byKey[GROUP], '丙鱼');
       const del = await call(port, '/api/roles/delete', { method: 'POST', body: { name: '丙鱼' } });
-      assert.equal(del.status, 200, del.body);
+      assert.equal(del.status, 409, del.body);
+      await call(port, '/api/roles/assign', { method: 'POST', body: { key: GROUP, use: 'off' } });
+      const removed = await call(port, '/api/roles/delete', { method: 'POST', body: { name: '丙鱼' } });
+      assert.equal(removed.status, 200, removed.body);
       assert.equal(readRoleFile(h).byKey[GROUP], null, '单独用的卡被删 → 这个群不挂卡');
       assert.equal(readRoleFile(h).role, '甲鱼');
 
@@ -286,20 +294,28 @@ test('④ QQ 命令 /role 只改当前会话', async () => {
       post_type: 'message', message_type: 'group', group_id: 456, user_id: user, self_id: SELF, message_id: mid += 1, time: Math.floor(Date.now() / 1000),
       message: [{ type: 'text', data: { text: t } }], raw_message: t, sender: { user_id: user, card: '某人', nickname: '某人' },
     }, h.cfg);
-    const lastReply = () => String(h.calls.sent.filter((x) => x.kind === 'group').at(-1)?.text ?? '');
+    const lastReply = () => String(h.calls.outbound.filter((x) => x.kind === 'group').at(-1)?.text ?? '');
 
+    const original = await h.ensureSession(GROUP);
+    const stale = h.captureSendGuard(GROUP);
+    assert.doesNotThrow(stale, '换卡前当前会话仍可发送');
     await say(123, '/role 乙鱼');
     await settle();
     assert.equal(readRoleFile(h).byKey[GROUP], '乙鱼', '本群换卡');
     assert.equal(readRoleFile(h).role, '甲鱼', '全局不动');
     assert.match(lastReply(), /本会话已切换角色：乙鱼/);
 
+    assert.throws(stale, /已取消/, '旧角色的出站仍失效');
+    const next = await h.ensureSession(GROUP);
+    assert.notEqual(next, original);
     await say(123, '/role');
     await settle();
     assert.match(lastReply(), /本会话单独用「乙鱼」/);
 
     await say(123, '/role off');
     await settle();
+    assert.match(lastReply(), /已关闭本会话的角色卡/);
+    await h.ensureSession(GROUP);
     assert.equal(readRoleFile(h).byKey[GROUP], null, '本群不挂卡');
     assert.equal(h.roleNameForKey(OWNER), '甲鱼', '私聊不受影响');
 
@@ -310,6 +326,7 @@ test('④ QQ 命令 /role 只改当前会话', async () => {
 
     await say(123, '/role default');
     await settle();
+    assert.match(lastReply(), /已回到全局默认/);
     assert.equal(readRoleFile(h).byKey, undefined, '回到全局默认');
 
     // 不是管理员：/role 不生效

@@ -1,12 +1,22 @@
 // 页面入口：装配各个模块，再启动首屏。所有「能力」都在 ./api.js、./ui.js、./router.js 里，
 // 这个文件只负责把数据、页面、事件接起来。
+import { pluginListing } from './plugin-data.js';
 import { api, bootstrapConsoleToken } from './api.js';
-import { showConsoleToast, applyPageA11y, fmtAgoMs } from './ui.js';
-import { consolePages, getCurrentPage, initRouter, refreshCurrentPage, setConsolePage, setSearchCloser } from './router.js';
+import { showConsoleToast, applyPageA11y, fmtAgoMs, esc } from './ui.js';
+import { consolePages, getCurrentPage, initRouter, refreshConsolePageGroups, refreshCurrentPage, registerConsolePage, setConsolePage, setSearchCloser, unregisterConsolePage } from './router.js';
+import { mountPluginFrame } from './plugin-frame.js';
+import { initReleaseNotes } from './release.js';
+import { observeIcons } from '../components/icon/icon.js';
+import { initSidebar } from '../components/sidebar/sidebar.js';
+import { renderNav } from './nav.js';
 import { setMsg } from '../components/message/message.js';
 import { loadPlatforms, listPlatforms, platformsLoaded } from './registry.js';
 
 bootstrapConsoleToken();
+// 侧栏折叠（状态、持久化、动画都在组件里）：骨架里有 .sidebar 与折叠按钮就会生效。
+initSidebar();
+// 插件图标：把 [data-icon-src] 占位内联成 svg，让 currentColor 生效（暗色主题可见）。
+observeIcons();
 // 平台注册表（B7 / C7）预热：页面渲染不等网络，先把两侧平台的平台名、会话类型与上限拉回本地。
 // 失败时静默（后半启动阶段端点可能还不在），页面本身有「只显示会话里出现过的平台」的降级。
 void loadPlatforms().then(() => renderUserPlatformMetric());
@@ -69,9 +79,6 @@ async function refresh() {
   try {
     const s = await api('/api/status');
     updateOverview(s);
-    const activityEl = document.getElementById('activity');
-    if (activityEl) activityEl.textContent = s.activity || '（空）';
-    renderSendLimitHits(s.sendLimit);
   } catch (e) {
     const status = document.getElementById('statusText');
     if (status) status.textContent = '连接中断 · 请检查桥接服务';
@@ -133,6 +140,9 @@ function updateOverview(status) {
     connection.textContent = `${agentLabel} ${agent.ready ? '已连接' : '未连接'}`;
     connection.className = 'status-badge ' + (agent.ready ? 'online' : 'offline');
   }
+  // 侧栏底部的版本号：只认 /api/status 的 version（package.json 是唯一来源），不在前端写死。
+  const versionEl = document.getElementById('sidebarVersion');
+  if (versionEl && status.version) versionEl.textContent = 'v' + String(status.version);
   const agentEl = document.getElementById('metricAgent');
   if (agentEl) {
     agentEl.textContent = agentLabel;
@@ -142,8 +152,6 @@ function updateOverview(status) {
   if (agentHint) agentHint.textContent = connectModeText(agent) + ' · ' + (agent.ready ? '已连接' : '未连接');
   renderUserPlatformMetric();
   renderUpstreamHealth(status.snowluma);
-  const access = document.getElementById('accessSummary');
-  if (access) access.textContent = '所有者 ' + (status.owner?.id ?? '未设置') + ' · ' + (status.allowGroups || []).length + ' 个白名单群 · ' + (status.allowPrivate || []).length + ' 位白名单好友';
   const updated = document.getElementById('lastUpdated');
   if (updated) updated.textContent = '状态同步于 ' + new Date().toLocaleTimeString('zh-CN', { hour12: false });
   const alert = document.getElementById('connectionAlert');
@@ -183,6 +191,9 @@ document.getElementById('refreshConsole').addEventListener('click', async functi
 });
 
 applyPageA11y();
+
+// 「新版本」标签与更新弹窗：只有外壳，与当前页无关，不用等路由。
+void initReleaseNotes();
 
 const searchInput = document.getElementById('consoleSearch');
 const searchResults = document.getElementById('searchResults');
@@ -239,15 +250,6 @@ searchInput.addEventListener('input', () => {
       setConsolePage(entry.page);
       let ancestor = entry.target.closest('details');
       while (ancestor) { ancestor.open = true; ancestor = ancestor.parentElement.closest('details'); }
-      // 黑话分栏的切换由 pages/slang/page.js 绑定：这里点对应的 tab，避免 app.js 反向依赖页面模块。
-      // 候选与已研究共用一个面板，所以进候选面板时保留已选的那一栏，没选时落到「待研究」。
-      const slangPanel = entry.target.closest('[data-slang-panel]');
-      if (slangPanel) {
-        const panel = slangPanel.dataset.slangPanel;
-        const researched = document.querySelector('.tabs-tab.is-active[data-slang-tab="researched"]');
-        const tab = panel === 'candidate' && researched ? 'researched' : panel;
-        document.querySelector(`.tabs-tab[data-slang-tab="${tab}"]`)?.click();
-      }
       entry.target.scrollIntoView({ block:'center', behavior:'instant' });
       if (!entry.target.hasAttribute('tabindex') && !entry.target.matches('input,textarea,select,button,summary')) entry.target.tabIndex = -1;
       entry.target.focus({ preventScroll:true });
@@ -272,13 +274,6 @@ searchResults.addEventListener('keydown', event => { if (event.key === 'Escape')
 // 首屏恢复在 router.js 的 initRouter() 里（文件末尾统一调用）。
 
 
-function renderSendLimitHits(x) {
-  const el = document.getElementById('sendLimitHits');
-  if (!el) return;
-  if (!x) { el.textContent = '最近 24 小时没有被拦过'; el.className = 'meta'; return; }
-  setMsg(el, `⚠️ 最近 24 小时被拦了 ${x.count} 次（${x.keys} 个会话；最近一次 ${new Date(x.lastAt).toLocaleTimeString()}，${x.lastKey}）。AI 经常一次发好几条的话，可以把上限调高一点`, 'err');
-}
-
 // 全局：状态轮询 + 概览指标。各页自己的首次加载由 pages/<id>/page.js 的 init 负责。
 refresh(); refreshSessionMetrics();
 setInterval(() => { refresh(); refreshSessionMetrics(); }, 3000);
@@ -292,6 +287,10 @@ setInterval(() => { refresh(); refreshSessionMetrics(); }, 3000);
   }
   function apply(theme, persist) {
     root.dataset.theme = theme;
+    // 插件页面是同源 iframe，自己只在加载时读一次主题；切换主题时由这里把新值写进去。
+    for (var frame of document.querySelectorAll('iframe.ext-frame')) {
+      try { frame.contentDocument.documentElement.dataset.theme = theme; } catch (error) {}
+    }
     if (persist) { try { localStorage.setItem('qq-console-theme', theme); } catch (error) {} }
     var dark = theme === 'dark';
     button.textContent = dark ? '☀' : '☾';
@@ -308,5 +307,102 @@ setInterval(() => { refresh(); refreshSessionMetrics(); }, 3000);
   });
 })();
 
-// 所有页面模块就绪后再接管路由（首屏恢复也在这里）。
+// 插件页：插件在清单里声明 ui.menus 与 files.console 之后，这里把它注册成**一个独立页面**——
+// 有自己的 hash（#<插件 id>）、自己的 section、自己的标题与说明，侧栏入口按 order 插进对应分组。
+// 页面内容整块归插件：宿主只提供 iframe 容器，不往里加卡片、说明或按钮。
+// 只在「菜单集合变了」时重建导航；插件被禁用/卸载后，下一次同步会摘掉入口并注销页面。
+const PLUGIN_NAV_GROUPS = { admin: '管理', chat: '聊天行为', ext: '扩展' };
+const pluginPageIds = new Set();
+let pluginNavKey = '';
+
+function navItemsOf(nav, labelEl) {
+  const items = [];
+  for (let el = labelEl.nextElementSibling; el; el = el.nextElementSibling) {
+    if (el.classList.contains('nav-label')) break;
+    items.push(el);
+  }
+  return items;
+}
+
+/** 插件的页面地址：/console-ext/<id>/<files.console>，逐段编码，允许放在子目录。 */
+function pluginPageSrc(plugin) {
+  const rel = String(plugin.console || '').replace(/^\/+/, '');
+  const path = rel.split('/').filter(Boolean).map((part) => encodeURIComponent(part)).join('/');
+  return `/console-ext/${encodeURIComponent(plugin.id)}/${path}`;
+}
+
+function registerPluginPage(plugin) {
+  registerConsolePage(plugin.id, [plugin.name, plugin.name, plugin.description ?? ''], (host) => {
+    host.innerHTML = `<iframe class="ext-frame" title="${esc(plugin.name)}" src="${esc(pluginPageSrc(plugin))}"></iframe>`;
+    const frame = host.querySelector('iframe');
+    if (frame) mountPluginFrame(frame);
+  });
+}
+
+// 侧栏整块重绘：系统项与插件项同一套结构（见 js/nav.js），不再分两次 append。
+function renderNavWith(plugins) {
+  const nav = document.getElementById('mainNav');
+  const entries = [];
+  for (const plugin of plugins) {
+    if (!Array.isArray(plugin.menus)) continue;
+    for (const menu of plugin.menus) {
+      const raw = String(menu.icon || '');
+      const isSvg = raw.toLowerCase().endsWith('.svg');
+      entries.push({
+        pluginId: plugin.id,
+        label: menu.label,
+        group: menu.group,
+        order: menu.order,
+        svg: isSvg ? '/console-ext/' + encodeURIComponent(plugin.id) + '/' + raw.replace(/^\/+/, '') : '',
+        icon: isSvg ? '' : raw,
+      });
+    }
+  }
+  renderNav({ nav, plugins: entries, active: getCurrentPage() });
+  refreshConsolePageGroups();
+}
+
+async function syncPlugins() {
+  let plugins = [];
+  try {
+    const result = await pluginListing();
+    plugins = Array.isArray(result.plugins) ? result.plugins : [];
+  } catch {
+    return; // 插件接口不可用时保留上一次的入口，不打扰用户
+  }
+  const active = plugins.filter((plugin) => String(plugin.status) === 'active');
+  const pageful = active.filter((plugin) => typeof plugin.console === 'string' && plugin.console);
+  const nextIds = new Set(pageful.map((plugin) => plugin.id));
+  for (const id of [...pluginPageIds]) {
+    if (nextIds.has(id)) continue;
+    pluginPageIds.delete(id);
+    unregisterConsolePage(id);
+    if (getCurrentPage() === id) setConsolePage('plugins');
+  }
+  for (const plugin of pageful) {
+    registerPluginPage(plugin);
+    pluginPageIds.add(plugin.id);
+  }
+  const entries = [];
+  for (const plugin of active) {
+    if (!Array.isArray(plugin.menus)) continue;
+    for (const menu of plugin.menus) entries.push({ ...menu, pluginId: plugin.id });
+  }
+  const key = JSON.stringify(pageful.map((plugin) => [plugin.id, plugin.menus])) + '|' + getCurrentPage();
+  if (key !== pluginNavKey) {
+    pluginNavKey = key;
+    renderNavWith(active);
+  }
+}
+
+// 插件页要先注册、路由才能认它的 hash（深链与首屏恢复都依赖页面表）。
+// 所以首屏顺序是「先同步插件、再接管路由」；之后靠页面切换即时同步，30 秒兜底。
+await syncPlugins();
 initRouter();
+document.addEventListener('console:page-change', ({ detail }) => {
+  if (detail?.page === 'plugins' && detail.from === 'plugins' && detail.sub === detail.fromSub) return;
+  void syncPlugins();
+});
+// 插件启停/安装/卸载后由插件页广播：侧栏入口与插件页面立刻重建，不等下一次路由切换或 30 秒兜底。
+document.addEventListener('console:plugins-changed', () => { void syncPlugins(); });
+setInterval(() => { if (!document.hidden) void syncPlugins(); }, 30000);

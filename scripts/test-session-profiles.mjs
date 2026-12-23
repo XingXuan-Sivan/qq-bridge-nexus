@@ -99,7 +99,7 @@ test('profile：无档案 404；建绑后返回默认档案与并集列表', asy
 });
 
 test('profile：PATCH 保存准入/人格/提示词并落盘', async () => {
-  const h = await bridgeHarness();
+  const h = await bridgeHarness({ files: { 'roles/测试角色.md': '仅用于会话绑定测试。' } });
   try {
     await h.ensureSession(KEY);
     await withServer(h, async (port) => {

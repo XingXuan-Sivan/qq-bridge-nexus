@@ -1,0 +1,331 @@
+/* 侧栏组件：品牌、导航列表、底部状态，以及折叠状态与折叠动画。
+   外壳盒子（.sidebar 的栅格位置、底色、左右内边距）留在 layout.css——那是整页骨架；
+   侧栏内部的排版、折叠后的尺寸变化都住在这里，与 sidebar.js 一起构成可复用的组件。
+
+   折叠状态挂在 <html data-sidebar="expanded|collapsed"> 上（初值由 js/sidebar-boot.js 先写，首屏不闪；
+   之后由 sidebar.js 接管），列宽的 transition 就是折叠动画：任何页面装了这个组件 + 折叠按钮就自动具备。 */
+
+/* ---------- 折叠（迷你态） ---------- */
+/* 折叠不是消失：宽度收到 64px，只留图标条，点图标仍能切页（对齐 Element Plus 的 mini 侧栏）。
+   窄屏的侧栏是顶部横条，折叠不生效（断点与 sidebar.js 的 NARROW 一致）。 */
+@media (min-width:761px) {
+  html[data-sidebar] body {
+    transition:grid-template-columns .26s ease
+  }
+
+  html[data-sidebar="collapsed"] body {
+    grid-template-columns:64px minmax(0,1fr)
+  }
+
+  /* 列宽固定 64px：左右内边距归零，内容靠居中分量 */
+  html[data-sidebar="collapsed"] .sidebar {
+    padding-left:0;
+    padding-right:0
+  }
+
+  /* 品牌只留图形标记；文字与副标题在迷你态没有位置 */
+  html[data-sidebar="collapsed"] .brand {
+    justify-content:center;
+    padding:0 0 20px
+  }
+
+  html[data-sidebar="collapsed"] .brand>span:last-child {
+    display:none
+  }
+
+  html[data-sidebar="collapsed"] #mainNav {
+    padding:0 10px
+  }
+
+  /* 分组标题换成一条短分隔线：文字放不下，但分组边界还看得见 */
+  html[data-sidebar="collapsed"] .nav-label {
+    height:1px;
+    margin:14px 8px;
+    overflow:hidden;
+    font-size:0;
+    background:var(--card-border)
+  }
+
+  html[data-sidebar="collapsed"] .nav-item {
+    justify-content:center;
+    gap:0;
+    padding:11px 0
+  }
+
+  /* 迷你态 44px 宽的图标块：选中只留底色，左侧 3px 竖条会卡在圆角外 */
+  html[data-sidebar="collapsed"] .nav-item.active {
+    box-shadow:none
+  }
+
+  html[data-sidebar="collapsed"] .nav-text {
+    display:none
+  }
+
+  /* 计数从尾部移到图标右上角的小角标（hidden 时仍然不占位） */
+  html[data-sidebar="collapsed"] .nav-count {
+    position:absolute;
+    top:2px;
+    right:2px;
+    margin:0;
+    min-width:0;
+    padding:0 3px;
+    font-size:9px;
+    line-height:14px;
+    border-radius:7px
+  }
+
+  html[data-sidebar="collapsed"] .nav-count:empty {
+    display:none
+  }
+
+  /* 底部只留连接状态的小圆点：文字用 0 字号收起，版本号与「新版本」标签一起隐藏 */
+  html[data-sidebar="collapsed"] .sidebar-bottom {
+    margin:18px 0 0;
+    padding-top:14px;
+    align-items:center;
+    gap:0
+  }
+
+  html[data-sidebar="collapsed"] .sidebar-version {
+    display:none
+  }
+
+  html[data-sidebar="collapsed"] .sidebar-bottom .status-badge {
+    gap:0;
+    font-size:0
+  }
+
+  html[data-sidebar="collapsed"] .sidebar-bottom .status-badge::before {
+    margin-top:0
+  }
+}
+
+@media (prefers-reduced-motion:reduce) {
+  html[data-sidebar] body {
+    transition:none
+  }
+}
+
+/* 折叠按钮：动作属于侧栏，但位置在顶栏（无边框外观来自 base.css 的 .btn-plain）。
+   border:0 保证悬停时不会被 button:hover 的描边兜圈。 */
+.nav-toggle {
+  flex:none;
+  border:0;
+  width:34px;
+  height:34px;
+  padding:0;
+  font-size:17px;
+  line-height:1
+}
+
+@media (max-width:760px) {
+  .nav-toggle {
+    display:none
+  }
+}
+
+/* ---------- 品牌 ---------- */
+.brand {
+  display:flex;
+  align-items:center;
+  gap:11px;
+  padding:0 18px 24px;
+  color:var(--text-strong);
+  font-size:21px;
+  letter-spacing:-.6px;
+  font-weight:700;
+  line-height:1.3
+}
+.brand small {
+  display:block;
+  color:var(--muted);
+  font-size:10px;
+  font-weight:400;
+  letter-spacing:.2px;
+  margin-top:5px
+}
+.brand-mark {
+  position:relative;
+  font-size:35px;
+  color:var(--accent);
+  font-weight:650;
+  line-height:1;
+  letter-spacing:-6px;
+  width:32px
+}
+.brand-mark span {
+  font-size:20px;
+  position:absolute;
+  right:0;
+  top:0
+}
+
+/* ---------- 导航列表 ---------- */
+/* 侧栏内部再分三段：品牌固定、导航列表自己滚、底部固定 */
+#mainNav {
+  flex:1 1 auto;
+  min-height:0;
+  padding:0 18px;
+  overflow-y:auto;
+  overscroll-behavior:contain
+}
+.nav-label {
+  font-size:10px;
+  letter-spacing:1.2px;
+  color:var(--muted-soft);
+  margin:22px 14px 8px
+}
+#mainNav>.nav-label:first-child {
+  margin-top:6px
+}
+.nav-item {
+  position:relative;
+  border:0;
+  background:transparent;
+  display:flex;
+  align-items:center;
+  gap:12px;
+  width:100%;
+  padding:11px 14px;
+  margin:3px 0;
+  text-align:left;
+  font-size:13px;
+  border-radius:9px;
+  color:var(--text-secondary);
+  white-space:nowrap
+}
+.nav-item:hover {
+  background:var(--surface-hover)
+}
+.nav-item.active {
+  background:var(--accent-soft-bg);
+  color:var(--accent-soft-fg);
+  font-weight:600;
+  box-shadow:inset 3px 0 0 var(--accent)
+}
+.nav-icon {
+  width:18px;
+  text-align:center;
+  font-size:19px;
+  line-height:1;
+  font-weight:400
+}
+/* ♥ 是实心字形，略放大一点，保持与其它图标同一视觉重量。 */
+.nav-icon-persona {
+  width:18px;
+  font-size:21px
+}
+/* 插件自带的图标（字形或包内 svg）由 components/icon 的 xs 档承担，尺寸与其它导航字形一致：
+   导航里的图标位是 18px 盒子，字形字号沿用 19px，svg 图标铺满 18px 盒子。 */
+.nav-item .icon {
+  font-size:19px;
+  /* 颜色跟随导航项：未选中是 --text-secondary、选中是 --accent-soft-fg，
+     图标不再自己写死 --text-strong，否则选中时只有文字变色。 */
+  color:inherit
+}
+.nav-count,.nav-note {
+  margin-left:auto;
+  font-size:10px;
+  color:var(--muted-soft)
+}
+.nav-count {
+  background:var(--surface-chip-strong);
+  padding:0 6px;
+  border-radius:5px;
+  min-width:20px;
+  text-align:center
+}
+
+/* ---------- 底部：连接状态 + 版本号 ---------- */
+/* 第一行是当前 Agent 平台的连接状态（.status-badge 的外观在 components/form/form.css），
+   第二行是系统版本号，有新版本时右侧多一个可点的「新版本」标签（tag 组件）。 */
+.sidebar-bottom {
+  border-top:1px solid var(--card-border);
+  margin:30px 18px 0;
+  padding-top:20px;
+  font-size:12px;
+  color:var(--text-secondary);
+  margin-top:auto;
+  flex:0 0 auto;
+  display:flex;
+  flex-direction:column;
+  align-items:flex-start;
+  gap:8px
+}
+.sidebar-version {
+  display:flex;
+  align-items:center;
+  gap:6px;
+  font-size:10px;
+  color:var(--muted-soft);
+  letter-spacing:.2px
+}
+/* 版本号只在状态栏里占位，不抢状态徽标的注意力 */
+.sidebar-version-text {
+  font-variant-numeric:tabular-nums
+}
+/* 1180 以下侧栏只剩 150px 文字宽：状态徽标允许折行，不然「已连接」会被 .sidebar 的 overflow 切掉半句。
+   keep-all 让「已连接」整词换行，不断成「已连 / 接」；圆点跟首行对齐，不在两行中间飘。 */
+.sidebar-bottom .status-badge {
+  max-width:100%;
+  white-space:normal;
+  word-break:keep-all;
+  align-items:flex-start
+}
+.sidebar-bottom .status-badge::before {
+  margin-top:4px
+}
+
+/* ---------- 响应式 ---------- */
+@media (max-width:1180px) {
+  .sidebar-bottom {
+    padding-top:15px
+  }
+
+  /* 210px 侧栏 - 左右各 30px = 150px 文字宽：降一档字号，让「DeepSeek Harness 已连接」尽量一行放下 */
+  .sidebar-bottom .status-badge {
+    font-size:11px
+  }
+
+  .sidebar-version {
+    flex-wrap:wrap
+  }
+}
+
+@media (max-width:760px) {
+  .nav-label,
+  .nav-icon,
+  .nav-note,
+  .nav-count {
+    display:none
+  }
+
+  /* 状态行与版本号在窄屏不展示（用户要求：移动端自动隐藏这一行）；
+     桌面端展开态与迷你态都保留，.status-badge / 版本号都不会丢。 */
+  .sidebar-bottom {
+    display:none
+  }
+
+  /* 标题行（品牌与副标题）在窄屏自动隐藏：导航已经横排，品牌再占一行只会把内容挤下去 */
+  .brand {
+    display:none
+  }
+
+  .nav-item {
+    width:auto;
+    flex:none;
+    padding:9px 12px;
+    font-size:12px;
+    margin:0
+  }
+
+  /* 横向滚动的导航不能把 14 项的 min-content 作为整页宽度往上顶 */
+  #mainNav {
+    display:flex;
+    gap:5px;
+    overflow-x:auto;
+    overflow-y:visible;
+    padding:0 4px 6px;
+    min-width:0
+  }
+}

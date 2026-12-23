@@ -1,42 +1,4 @@
-/* 人格与角色页：只补卡片墙需要的行为（整卡可点、标题与徽标换行）。
-   卡片内的按钮条直接用 components/tile/tile.css 的 .tile-actions，不在这里重复定义。 */
-
-#roleList .tile {
-  display: flex;
-  flex-direction: column;
-}
-#roleList .tile-body {
-  display: block;
-  flex: 1;
-  width: 100%;
-  height: auto;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-#roleList .tile-body:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 3px;
-  border-radius: 6px;
-}
-#roleList .tile-head {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
 /* 空状态占满整行：卡片墙是 grid，不写这条会缩在左侧一格里。 */
 #roleList > .empty-state {
   grid-column: 1 / -1;
 }
-
-
-
-/* ================= 令牌与花费 ================= */
-
-/* 人格快捷选择（v0.4.1）：输入框获得焦点时列出已有人格，按开头匹配过滤 */

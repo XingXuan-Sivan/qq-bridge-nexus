@@ -30,9 +30,8 @@
 | 日常启动（无窗口） | Windows：双击 `control-center-hidden.vbs`；macOS：双击本机生成的「QQ Bridge 控制中心.app」（第 9 节）；Linux：`npm run linux-service` 生成 systemd 用户服务（后台常驻、登录自动启动） |
 | 端口 | 控制中心 `127.0.0.1:3099`；桥接控制台 `3100`；接口平台 `3120`；DSH 命令行版 `3080` / 桌面版 0.2.0 `19387`、0.2.1 随机（自动识别）；OneBot WS 默认 `3001`；SnowLuma WebUI `5099`；NapCat WebUI `6099` |
 
-新功能一句话：按 QQ 号跨群认人、分层人物记忆、入群感知、owner 私聊管理通道（命令、编号审批、`/perm` 权限条目下发、紧急关闭）、
-把桥接 / 接口平台 / QQ 后端合到一个本地网页里的**控制中心**，以及 macOS + NapCat 支持。
-完整说明见 [guides/CONTINUITY.md](./CONTINUITY.md)、[guides/ADMIN_CHANNEL.md](./ADMIN_CHANNEL.md)、[guides/CONTROL_CENTER.md](./CONTROL_CENTER.md)。
+部署后可在控制中心管理桥接、接口平台和 QQ 后端，在桥接控制台管理会话准入、审批与插件。
+详见 [Soulkit 记忆](../../builtin-plugins/soulkit-memory/GUIDE.md)、[guides/ADMIN_CHANNEL.md](./ADMIN_CHANNEL.md)、[guides/CONTROL_CENTER.md](./CONTROL_CENTER.md)。
 
 ## 1. 系统架构与依赖
 
@@ -94,7 +93,7 @@ command -v dsh
 - 有桌面版版本号（`0.2.0-rc.2` 或 `0.2.1…`）→ **桌面版**，不要再装命令行版去替代它。让用户打开 DSH 桌面版。
   - 桌面版使用 **`desktop` profile**（`~/.dsh/profiles/desktop`）。0.2.0 固定监听 `127.0.0.1:19387`，**0.2.1 每次启动换一个随机端口**；
     桥接、控制中心、`probe:permission`、`setup-dsh` 都会**自动识别**（0.2.1 按进程找监听端口：Windows 用 `tasklist`/`netstat`，macOS 用 `lsof`），
-    DSH 重启换了端口后桥接也会自动跟上。`dsh.baseUrl` 保持模板里的空字符串即可。
+    DSH 重启换了端口后桥接也会自动跟上。`platforms.agents.dsh.endpoint.baseUrl` 保持模板里的空字符串即可。
   - 桌面版的 `dsh` 命令不在 PATH 里（Windows：`%LOCALAPPDATA%\Programs\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd`；
     macOS：`/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh`）；第 8 节的脚本会自动找到它，不需要另装命令行版。
 - 只有 `dsh` 命令 → 命令行版，用 `dsh --version` 确认版本（0.2.0-rc.2 或 0.2.1）。
@@ -118,12 +117,12 @@ DSH 必须有可用的模型凭据，否则机器人收到消息后回复「⚠�
 
 两种方式二选一，**由用户在 DSH 界面里完成**（部署 agent 不要读取或写入凭据文件，也不要让用户把 Key 发到聊天里）：
 
-| 方式 | 在 DSH 里怎么做 | `config.json` 的 `dsh.provider` |
+| 方式 | 在 DSH 里怎么做 | `config.json` 的 `platforms.agents.dsh.options.provider` |
 | --- | --- | --- |
 | DeepSeek API Key（按量计费，platform.deepseek.com 申请） | 设置 → 模型 / Provider → 填 API Key | `deepseek-official`（模板默认） |
 | DeepSeek 账号登录 | 设置里用 DeepSeek 账号登录 | `deepseek-account` |
 
-`dsh.provider` 与实际配置的方式不一致时同样会报 `MISSING_CREDENTIAL`。配置完后在 DSH 自己的聊天界面发一句话，能正常回复即可。
+`platforms.agents.dsh.options.provider` 与实际配置的方式不一致时同样会报 `MISSING_CREDENTIAL`。配置完后在 DSH 自己的聊天界面发一句话，能正常回复即可。
 
 ## 4. 检查 QQ 后端（只检查，不安装、不启动）
 
@@ -257,30 +256,26 @@ open -e config.json
 | 字段 | 填什么 | 来源 |
 | --- | --- | --- |
 | `owner` | **所有者**地址，`{ "platform": "qq", "account": "", "id": "12345678" }`（也可只写裸号或完整 key，启动时按当前平台与账号归一化）。所有者是全局唯一最高权限（管理命令 / 审批 / 会话权限条目），与 `admins[]` 里的管理员不是一回事 | 问用户 |
-| `allow.groups` | 允许机器人参与的群号数组，例如 `["10001","20002"]` | 问用户 |
-| `allow.private` | 允许私聊的 QQ 号数组；**建议把所有者本人的号也放进去**（否则所有者只能用管理命令，不能和 AI 私聊） | 问用户 |
-| `dsh.provider` | API Key 方式 `deepseek-official`（默认）；账号登录方式 `deepseek-account` | 第 3.5 节 |
-| `dsh.model` | DSH 里可用的模型 id；不确定就保持 `deepseek-flash` | DSH 设置页 |
-| `dsh.baseUrl` | **保持空字符串 `""`** = 自动识别（含 0.2.1 的随机端口）；只有 DSH 跑在别的机器/固定端口时才填 | 第 3 节 |
+| `platforms.agents.dsh.options.provider` | API Key 方式 `deepseek-official`（默认）；账号登录方式 `deepseek-account` | 第 3.5 节 |
+| `platforms.agents.dsh.options.model` | DSH 里可用的模型 id；不确定就保持 `deepseek-flash` | DSH 设置页 |
+| `platforms.agents.dsh.endpoint.baseUrl` | **保持空字符串 `""`** = 自动识别（含 0.2.1 的随机端口）；只有 DSH 跑在别的机器/固定端口时才填 | 第 3 节 |
 
-**`snowluma.*`（连接 QQ 后端的地址和令牌）不用手填**：第 9 节在控制中心点「接入桥接」时，会自动改成接口平台的入口
-（`snowluma.viaPlatform: true`），原值备份在 `state/platform-link-backup.json`。
+**`platforms.users.qq.transport.*`（连接 QQ 后端的地址和令牌）不用手填**：第 9 节在控制中心点「接入桥接」时，会自动改成接口平台的入口
+（`platforms.users.qq.transport.viaPlatform: true`），原值备份在 `state/platform-link-backup.json`。
 
-> `dsh.reasoningEffort` 默认 `max`（思考最充分、回复最慢）。群聊嫌慢可以改成 `high`：通常明显更快，日常聊天质量差别不大。
+> `platforms.agents.dsh.options.reasoningEffort` 默认 `max`（思考最充分、回复最慢）。群聊嫌慢可以改成 `high`：通常明显更快，日常聊天质量差别不大。
 > 模型和思考强度都可以部署好之后在桥接控制台的 Agent 平台 › DSH 详情的「模型与思考强度」里改（选项来自该平台声明的模型目录，保存即生效），不用手改这里。
 
-**建议确认的安全字段**（模板默认值已经是安全的）：
+**接入消息前先核对以下设置**
 
 | 字段 | 默认 | 含义 |
 | --- | --- | --- |
-| `continuity.sharePolicy` | `identity` | 跨群只共享「是同一个人 + 管理员设定的称呼」；`none` 不共享；`shared` 再共享管理员批准的记忆 |
-| `continuity.groups` | 模板里有两个**示例群号**（10001/20002） | **请删掉示例条目**，或改成用户真实群号的 `label`/`sharePolicy` |
-| `admin.enabled` | `true` | owner 私聊管理通道 |
+| 主动与被动准入 | 新建状态下均为空黑名单 | 默认全部允许。先在「全局配置 → 准入」切到白名单，被动只加入测试会话，主动先留空 |
 | `permission.default` | `workspace-write` | 新建会话的全局默认权限条目名；目录里没有这个名字时回落目录默认，控制台标「已回落」 |
 | `crossGroup.enabled` | `false` | 跨群查询，默认关闭；模板里的 `links` 只是示例 |
 | `consoleToken` | `""` | 留空 = 首次启动自动生成并写入 `state/console-token` |
 
-`allowAllWhenEmpty` 必须保持 `false`。完整字段表：[guides/CONFIGURATION.md](./CONFIGURATION.md)。
+名单由会话准入设置维护。配置参考见[guides/CONFIGURATION.md](./CONFIGURATION.md)。
 
 校验 JSON 语法：
 
@@ -353,7 +348,7 @@ DSH 地址自动识别；DSH 跑在别的机器/固定端口时，先设置环�
 
 ### 9.2 开启 QQ 后端（用户点击）
 
-页面顶部有两个大标签「桥接」「接口平台」。进入 **接口平台 → 概览**，每个后端一张开启卡：
+页面顶部有「日志」「接口平台」「服务」三个标签。进入 **接口平台 → 概览**，每个后端一张开启卡：
 
 - **Windows / Linux · SnowLuma**：先到 **接入实例 → 本机 SnowLuma 程序**，点「浏览…」选中第 4.1 节的解压目录 →「使用这个目录」；
   回到概览，**用户点「开启 SnowLuma」**（会启动接口平台、启动 SnowLuma、在平台里建实例并连接）。
@@ -366,14 +361,14 @@ DSH 地址自动识别；DSH 跑在别的机器/固定端口时，先设置环�
 
 ### 9.3 接入桥接并启动
 
-1. **接口平台 → 设置 → 桥接接入**，点「**接入桥接**」（部署 agent 可以点）：把 `config.json` 的 `snowluma.*` 改成接口平台的入口，原值备份。
-2. 切到 **桥接** 标签，点「**启动桥接**」（部署 agent 可以点，或在页面命令行输入 `bridge start`）。桥接日志预期出现（顺序可能不同）：
+1. **接口平台 → 设置 → 桥接接入**，点「**接入桥接**」（部署 agent 可以点）：把 `config.json` 的 `platforms.users.qq.transport.*` 改成接口平台的入口，原值备份。
+2. 切到 **日志** 标签，点「**启动桥接**」（部署 agent 可以点，或在页面命令行输入 `bridge start`）。桥接日志预期出现（顺序可能不同）：
    - `DSH 地址自动识别：http://127.0.0.1:<端口>`
    - `QQ 后端（经接口平台 · NapCat <版本>） 已连接：ws://127.0.0.1:3120/onebot/v11/ws`（SnowLuma 时显示 SnowLuma）
    - `机器人昵称: <昵称>`
    - `DSH 已就绪`（前面是当前 Agent 平台的显示名）
    - `群 <群号> 成员对账：首次建档，共 N 人（全部标为 listed，不当新人）`
-   - `控制台未配置 consoleToken，已自动生成：xxxxxx…`
+   - `控制台令牌保存在 state/console-token`，按本机文件提示登录。
 3. 底部状态栏：桥接「运行」、接口平台「1 账号就绪 · 桥接已接入」、接入后端「NapCat 已连接」（或 SnowLuma）、
    QQ「在线 <机器人昵称>（<机器人QQ>）」、DSH「已就绪」；顶部「总体：正常」。**确认 QQ 这一项显示的是机器人号**，不是用户的主号。
 
@@ -405,22 +400,19 @@ curl -s -H "x-console-token: $T" http://127.0.0.1:3100/api/admin/status | python
 ```
 
 预期：`mode` 恒为 `session`（单管道，没有模式切换），`pendingApprovals` 是待审批数，`agent.ready = True`（`agent.label` 是当前 Agent 平台的显示名）；
-admin status 文本里有「人物库：N 人 / N 条记忆…」「审计哈希链：完整」「会话权限逐会话设置：/perm show …」。
-桥接控制台：控制中心「桥接」卡片里点「打开桥接控制台 ↗」（自动带令牌）。
+admin status 文本里有「审计哈希链：完整」「会话权限逐会话设置：/perm show …」。
+桥接控制台：控制中心「日志」页的「桥接」卡片里点「打开桥接控制台 ↗」（自动带令牌）。
 
 ## 11. 功能验证（在真实 QQ 环境，由用户配合）
 
 下面每一项都写了「用户做什么 → 预期看到什么」。部署 agent 负责指导与核对日志，**不代替用户在 QQ 里操作**。
 
 1. **基础聊天**：用户在白名单群 @机器人 → 机器人以群友身份回复（怎么说话由会话行为决定：`delivery.mode=false` 时只认发送工具，由 AI 自主决定，可能有几秒到几十秒延迟）。
-2. **跨群认人**：同一个朋友在两个白名单群用**不同群名片**各说一句话 → 控制台 `GET /api/people?qq=<朋友QQ>` 显示
-   一条人物记录，`groups` 下有两个群各自的 `card`。用户私聊机器人发 `/whois <朋友QQ>` → 回复列出两个群的名片。
-3. **改名保持身份**：朋友改群名片后再说一句话 → `/whois` 显示「曾用 …」。
-4. **新成员入群**：一个机器人从没见过的号加入白名单群 → 群内事件流出现 `[入群] … 第一次见到的人`，
-   AI 可能打招呼也可能不打（不强制欢迎）。桥接日志有 `[wake] 计划唤醒 qq:group:<群号>（memberJoin:stranger·ambient），N 秒后发送`。
-5. **熟人加入另一个群**：第 2 步里的朋友加入另一个白名单群 → 日志 `memberJoin:knownElsewhere`；
-   AI 可以认出 TA，但**不会**说出第一个群里的聊天内容（默认 `sharePolicy=identity`）。
-6. **管理通道 · 查询**：用户私聊机器人发 `/status` → 回复待审批列表、人物库统计与审计哈希链状态；发 `/admin` → 命令列表。
+2. **核对准入**。在「会话与审批」查看测试会话的被动与主动权限，确认与名单一致。
+3. **设置人格**。为测试会话选择一张人格卡，核对保存后的名称。
+4. **查看投递**。在「提示词结构」核对该次唤醒的节点状态。
+5. **可选记忆**。需要记忆时启用「Soulkit 记忆」，通过「角色管理」创建测试角色。不同用途的会话请按需隔离角色。
+6. **管理命令**。管理员可在私聊使用 `/status` 查看状态，用 `/help` 查看当前可用的命令。
 7. **会话权限条目**：私聊发 `/perm` 或 `/perm show` → 列出执行体权限目录的条目与当前会话所用的条目。
    发 `/perm set read-only`（换成目录里任一条目名）→ 回复「已切到…」，这个会话随即按新条目受限。
 8. **审批闸门**：让 Agent 做一次越过沙箱的操作（例如让它写一个文件）→ 先收到「🔐 审批 #n …」，回复 `通过 #n` 才放行这一次。
@@ -428,8 +420,8 @@ admin status 文本里有「人物库：N 人 / N 条记忆…」「审计哈希
    多条挂起时回 `通过 #1，#3` 或 `通过 all`；批完向其余收件人广播「谁批的、结论是什么」。
    如果操作没经审批就执行了，立刻 `/panic` 并把日志交给维护者。
 9. **紧急关闭**：用户发 `/panic` → 全部会话降为执行体目录里最严格的权限条目（优先 `read-only`），收到回执，审计里有 `panic`。
-10. **非 owner 无效**：让另一个号在群里发 `/perm set danger-full-access` 或 `通过 #1` → 机器人回复「管理命令仅管理员可用」，权限不变。
-    同一个号发 `/help`、`/`、`/give …` 这类**没有注册**的 `/` 文本 → 不报错、不回「管理命令仅管理员可用」，当普通聊天处理（群里不 @ 就不唤醒）。
+10. **非 owner 无效**：让另一个号在群里发 `/perm set danger-full-access` 或 `通过 #1` → 机器人回复「这条命令仅管理员可用」，权限不变。
+    同一个号发 `/help`、`/`、`/give …` 这类**没有注册**的 `/` 文本 → 不报错、不回拒绝文案，当普通聊天处理（群里不 @ 就不唤醒）。
     如果在 `config.admins` 里加了这个号，它在群里发 `/perm show` 应当能查到权限；不在名单里则应收到同一句拒绝。
 11. **控制台审批**：打开「会话与审批」页 → 审批表分「挂起 / 最近已处理」，带「审批者」列；点通过/拒绝与 QQ 回复等价。
     「请求设置」里改通知对象、审批超时与提问超时（存进 `config.json` 的 `approvals` 段），关掉「发送审批信息」后不再推送、但决定权不变；
@@ -472,16 +464,15 @@ SnowLuma 事件载荷可用 `npm run probe:member-events -- 300` 实测（只读
 | 让 MCP 进程重启（重启 DSH；或结束 `src/mcp/*.mjs` 的进程，DSH 会自动重新拉起） | 动作是 MCP 进程**启动时**按 `config.json` 与平台声明注册的；`setup-dsh` 把 MCP 指到新目录，但已经在跑的进程还是旧代码 |
 | 改了动作能力位（`profiles/platforms/<id>/platform.yml` 的 `actions.defaultOff`）后再重置一次会话 | 会话的动作清单是**创建时的快照**，老会话看不到新动作 |
 | 复制 `interface-platform/state/` | 平台令牌和实例配置在这里；没带上平台会重新生成令牌，桥接经平台连接时要重新「接入桥接」 |
-| 换了 SnowLuma 目录：在控制中心「更换目录」并用「更新助手」迁移 | 控制中心会同步 `snowluma.homeDir` 与接口平台的 SnowLuma 实例；手改的话 `config.json` 与 `state/control-center.json` 两处都要改 |
+| 换了 SnowLuma 目录：在控制中心「更换目录」并用「更新助手」迁移 | 控制中心会同步 `platforms.users.qq.transport.homeDir` 与接口平台的 SnowLuma 实例；手改的话 `config.json` 与 `state/control-center.json` 两处都要改 |
 | （可选）对照 `config.example.json` 看看新版有没有新配置项 | 没写的新配置项一律按默认值运行，不补也能用；想改默认行为时再加 |
 
 旧目录的启动器（`control-center-hidden.vbs` 等）不要再双击：它会和新目录抢 3099 端口，隐藏窗口里的报错看不到，表现为「双击没反应」。确认新目录正常后把旧目录改名或移走。
 
-> 从只有桥接 + SnowLuma 直连的旧版本升级：旧版 `config.json` 里的 `snowluma.*` 照常可用（直连）；要改走接口平台，按第 10.2～10.3 节开启后端并「接入桥接」。
+> 从只有桥接 + SnowLuma 直连的旧版本升级：旧版 `config.json` 里的 `platforms.users.qq.transport.*` 照常可用（直连）；要改走接口平台，按第 10.2～10.3 节开启后端并「接入桥接」。
 > 想回到直连：「接口平台 → 设置 → 恢复直连」按备份还原。
 >
-> 从上游 v0.2.0-r3 升级到 v0.3.0+：`state/` 可直接沿用。首次启动会把旧版二代记忆里「按名字」存的群友印象
-> 按 QQ 号迁移进人物库（只迁移能唯一对应到 QQ 号的；其余在 `/review` 里待人工确认），旧数据保留不删。
+> 升级至 0.5.0 前请阅读[升级步骤](../release/RELEASE_NOTES_v0.5.0.md)。旧人物库和旧记忆模块已退役，旧资料请另行保留。
 
 ## 13. 备份与恢复
 
@@ -500,9 +491,7 @@ mkdir -p ../qq-bridge-backup
 zip -r "../qq-bridge-backup/qq-bridge-$(date +%Y%m%d-%H%M%S).zip" config.json state interface-platform/state
 ```
 
-备份里含聊天缓存、人物库与各类令牌：**按敏感数据保管，不要上传到网盘公开目录或 GitHub**。
-另外，人物库与管理状态文件自带滚动备份：`state/social/backups/`、`state/admin/backups/`（最多 7 份）。
-`state/social/people.json` 损坏时桥接会自动改名留证（`.corrupt-<时间>`）并从最近备份恢复。
+备份含聊天缓存和令牌，请妥善保管。上述命令只覆盖配置和运行状态，还需另行备份 `roles/`、`plugins/`、自定义平台档案、工作区和外部记忆服务的数据。
 
 **恢复**：退出控制中心 → 把备份 ZIP 里的 `config.json`、`state/`、`interface-platform/state/` 解压覆盖回 `<BRIDGE>` → 启动。
 
@@ -510,7 +499,7 @@ zip -r "../qq-bridge-backup/qq-bridge-$(date +%Y%m%d-%H%M%S).zip" config.json st
 
 回滚到上一个版本：退出控制中心 → 用旧版本目录（或重新解压旧版 ZIP）→ 把当前的 `config.json`、`state/` 复制回去 →
 在旧目录执行 `node scripts/setup-dsh.mjs`（让 DSH 的 preset/MCP 指回旧目录）→ 重启 DSH → 启动桥接。
-旧版本没有接口平台时：先在新版本里「恢复直连」（或把 `config.json` 的 `snowluma.viaPlatform` 删掉、填回 SnowLuma 的 WS/HTTP 地址和令牌），再回滚。
+旧版本没有接口平台时：先在新版本里「恢复直连」（或把 `config.json` 的 `platforms.users.qq.transport.viaPlatform` 删掉、填回 SnowLuma 的 WS/HTTP 地址和令牌），再回滚。
 
 回滚到上游 v0.2.0-r3 的注意事项：
 - 旧版不认识 `state/social/`、`state/admin/`，会忽略它们（不会损坏）；
@@ -521,7 +510,7 @@ zip -r "../qq-bridge-backup/qq-bridge-$(date +%Y%m%d-%H%M%S).zip" config.json st
 
 | 现象 | 原因 / 处理 |
 | --- | --- |
-| QQ 回复「AI 处理出错（错误码 MISSING_CREDENTIAL）」 | DSH 没配置模型凭据或 `dsh.provider` 不匹配，见第 3.5 节 |
+| QQ 回复「AI 处理出错（错误码 MISSING_CREDENTIAL）」 | DSH 没配置模型凭据或 `platforms.agents.dsh.options.provider` 不匹配，见第 3.5 节 |
 | 双击无窗口入口没有反应 / 提示找不到 Node.js | 没装 Node 或不在常见位置：装 Node 22 后**重新运行第 8 节 setup**；macOS 再 `npm run mac-app` |
 | macOS 反复弹「××想访问其他 App 的数据」 | 控制中心是从别的 App（终端、编辑器、AI 工具）里启动的，授权算在那个 App 头上：改用「QQ Bridge 控制中心.app」启动，允许一次 |
 | 接口平台实例显示「读不到账号目录」/ 0 账号 | macOS 上拒绝了「访问其他 App 的数据」：系统设置 › 隐私与安全性里允许「QQ Bridge 控制中心」，或重新打开 App 后点允许。已连上的账号不受影响 |
@@ -540,7 +529,7 @@ zip -r "../qq-bridge-backup/qq-bridge-$(date +%Y%m%d-%H%M%S).zip" config.json st
 | QQ 上完全没反应，日志显示已连接 | 后端收不到 QQ 数据，见 README「SnowLuma 版本与上游健康」；不是桥接问题 |
 | 日志 `⛔ 群聊/仿真会话缺少 preset` | 第 8 节没做或没重启 DSH：重跑 `node scripts/setup-dsh.mjs` 并重启 DSH |
 | 控制台脚本带 `?token=` 调 API 得到 401 | API 只认请求头 `x-console-token`（`?token=` 只用于打开页面） |
-| 发消息报 HTTP 426 | 直连时 `snowluma.httpUrl` 填成了 WS 端口（经接口平台时由「接入桥接」自动填写，不会出现） |
+| 发消息报 HTTP 426 | 直连时 `platforms.users.qq.transport.httpUrl` 填成了 WS 端口（经接口平台时由「接入桥接」自动填写，不会出现） |
 | 发消息报 401 | 令牌不一致：经接口平台时重新点「接入桥接」；直连时见 docs/guides/DSH_SETUP.md「常见问题」 |
 | DSH 侧 401（事件流「收到 0 帧」、模型目录 / 设置都 401） | 桥接读错了 DSH 数据目录：把 `DSH_HOME` 设成 DSH 实际的数据目录，重启控制中心，再重跑 `setup-dsh.mjs` 并重启 DSH；桥接日志里有具体提示。见 docs/guides/DSH_SETUP.md「常见问题」 |
 | 解压后路径里有中文导致批处理乱码 | 换一个纯英文路径重新解压 |

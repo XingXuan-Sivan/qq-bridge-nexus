@@ -1,7 +1,7 @@
-// 插件安装/卸载的文件系统部分（docs/spec/PLUGIN_KERNEL.md §5.2）。
+// 插件安装/卸载的文件系统部分（docs/spec/PLUGIN_KERNEL.md §6）。
 //
 // 内核只负责「装哪个、什么时候装」；这里负责「怎么安全地把目录放进 plugins/」：
-// 暂存 → 校验 → 原子改名。校验失败时只清理暂存目录，不碰已有插件。
+// 暂存（state/_staging）→ 校验 → 原子改名。校验失败时只清理暂存目录，不碰已有插件。
 //
 // 安全边界：
 // - 源路径必须是真实目录，不接受符号链接；
@@ -51,9 +51,10 @@ function inspectTree(root, maxBytes) {
   return { files, bytes };
 }
 
-export function createStaging(pluginsDir) {
-  fs.mkdirSync(pluginsDir, { recursive: true });
-  return fs.mkdtempSync(path.join(pluginsDir, '.staging-'));
+/** 暂存目录统一放在 state/_staging 下，安装中途崩溃的残留靠清理这里收口。 */
+export function createStaging(stagingRoot) {
+  fs.mkdirSync(stagingRoot, { recursive: true });
+  return fs.mkdtempSync(path.join(stagingRoot, 'stage-'));
 }
 
 export function discardStaging(staging) {
@@ -62,7 +63,7 @@ export function discardStaging(staging) {
 }
 
 /** 从服务器本地目录暂存一份副本。 */
-export function stageFromDirectory({ pluginsDir, sourcePath, maxBytes = DEFAULT_MAX_PLUGIN_BYTES }) {
+export function stageFromDirectory({ stagingRoot, sourcePath, maxBytes = DEFAULT_MAX_PLUGIN_BYTES }) {
   const source = path.resolve(String(sourcePath ?? ''));
   let stat;
   try {
@@ -73,7 +74,7 @@ export function stageFromDirectory({ pluginsDir, sourcePath, maxBytes = DEFAULT_
   if (stat.isSymbolicLink()) throw fail('源路径不能是符号链接');
   if (!stat.isDirectory()) throw fail('源路径必须是目录');
   inspectTree(source, maxBytes);
-  const staging = createStaging(pluginsDir);
+  const staging = createStaging(stagingRoot);
   try {
     const dir = path.join(staging, 'plugin');
     fs.cpSync(source, dir, { recursive: true, dereference: false });
@@ -85,9 +86,9 @@ export function stageFromDirectory({ pluginsDir, sourcePath, maxBytes = DEFAULT_
 }
 
 /** 从 zip 字节流解压并定位插件根目录。 */
-export function stageFromZip({ pluginsDir, buffer, maxBytes = DEFAULT_MAX_PLUGIN_BYTES }) {
+export function stageFromZip({ stagingRoot, buffer, maxBytes = DEFAULT_MAX_PLUGIN_BYTES }) {
   if (!Buffer.isBuffer(buffer) || buffer.length === 0) throw fail('没有收到 zip 内容');
-  const staging = createStaging(pluginsDir);
+  const staging = createStaging(stagingRoot);
   const unpacked = path.join(staging, 'unzip');
   try {
     fs.mkdirSync(unpacked, { recursive: true });
@@ -110,12 +111,12 @@ export function stageFromZip({ pluginsDir, buffer, maxBytes = DEFAULT_MAX_PLUGIN
   }
 }
 
-/** 卸载时把插件目录移到 state/_trash（不硬删）。 */
-export function moveDirToTrash({ pluginsDir, trashRoot, id }) {
-  const source = path.join(pluginsDir, id);
+/** 卸载/回滚时把插件目录移到 state/_trash（不硬删）。 */
+export function moveDirToTrash({ sourceDir, trashRoot }) {
+  const source = path.resolve(sourceDir);
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   fs.mkdirSync(trashRoot, { recursive: true });
-  const target = path.join(trashRoot, `plugins-${id}-${stamp}`);
+  const target = path.join(trashRoot, `${path.basename(source)}-${stamp}`);
   try {
     fs.renameSync(source, target);
   } catch (error) {

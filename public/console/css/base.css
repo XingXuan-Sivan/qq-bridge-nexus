@@ -90,6 +90,32 @@ summary:focus-visible {
 [hidden] {
   display:none!important
 }
+
+/* ── 折叠动效（公共口径）──────────────────────────────────────────────
+   所有 <details> 折叠卡片 / 折叠组的展开与收起都走这一条：::details-content
+   让内容盒的 block-size 从 0 过渡到 auto，组件只写自己的外观，不再各写一套高度动画；
+   content-visibility 用 allow-discrete 延迟切换，收起时内容才不会先消失再收框。
+   表格（树表 / 分组表）的行高由单元格内容撑开，走同一档时长但换一套做法：
+   components/collapse/collapse.js 的 foldTable() + components/table/table.css 的 .fold-clip。 */
+@supports (interpolate-size:allow-keywords) and selector(::details-content) {
+  details::details-content {
+    interpolate-size:allow-keywords;
+    block-size:0;
+    overflow:hidden;
+    transition:block-size var(--fold-dur) var(--fold-ease),content-visibility var(--fold-dur);
+    transition-behavior:allow-discrete
+  }
+
+  details[open]::details-content {
+    block-size:auto
+  }
+}
+
+@media(prefers-reduced-motion:reduce) {
+  details::details-content {
+    transition:none
+  }
+}
 a {
   color:var(--accent);
   text-decoration:none
@@ -125,6 +151,16 @@ button:hover {
   background:var(--surface-hover);
   border-color:var(--accent-border-soft-hover)
 }
+/* 不可点的按钮保持原位并置灰：用 disabled 表达“现在不能点”，不用隐藏代替。 */
+button:disabled {
+  opacity:.5;
+  cursor:not-allowed
+}
+button:disabled:hover {
+  background:var(--surface);
+  border-color:var(--border);
+  color:var(--text)
+}
 button.active,.primary {
   background:var(--accent);
   border-color:var(--accent);
@@ -148,6 +184,23 @@ button.danger {
 }
 button.danger:hover {
   background:var(--danger-hover-bg)
+}
+/* 状态动作只换颜色、标尺不动：启用是「可以开」，停用是「会关掉」，都别有主按钮的重量。 */
+button.enable {
+  color:var(--ok);
+  border-color:color-mix(in srgb,var(--ok) 34%,var(--border));
+  background:color-mix(in srgb,var(--ok) 8%,var(--surface))
+}
+button.enable:hover {
+  background:color-mix(in srgb,var(--ok) 15%,var(--surface))
+}
+button.disable {
+  color:var(--warn-fg-strong);
+  border-color:var(--warn-border);
+  background:var(--warn-bg)
+}
+button.disable:hover {
+  background:color-mix(in srgb,var(--warn-fg) 12%,var(--warn-bg))
 }
 button.small {
   font-size:12px;
@@ -317,6 +370,25 @@ input[type=radio]:focus-visible {
   outline:none
 }
 
+/* 复选统一成「方框」：与单选同一套边框、底色、圆角；选中填强调色，勾是画在背景上的白描线。 */
+input[type=checkbox] {
+  appearance:none;
+  -webkit-appearance:none;
+  border:1px solid var(--border-strong,var(--border));
+  border-radius:4px;
+  background:var(--surface)
+}
+
+input[type=checkbox]:checked {
+  border-color:var(--accent);
+  background:var(--accent) url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-6.5' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/11px 11px no-repeat
+}
+
+input[type=checkbox]:focus-visible {
+  outline:2px solid var(--accent-border-focus);
+  outline-offset:1px
+}
+
 input[type=number] {
   font-variant-numeric:tabular-nums
 }
@@ -483,6 +555,48 @@ tr:last-child td {
   background:var(--accent-hover);
   border-color:var(--accent-hover);
   color:#fff
+}
+
+/* 图标按钮：只有一个图标的方形按钮（删除、拾取时间这类）。
+   无边框、静止时用次要色，只有危险动作在 hover / 聚焦时才染红。 */
+.btn-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: var(--control-h, 40px);
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.btn-icon svg {
+  width: 16px;
+  height: 16px;
+}
+
+.btn-icon:hover:not(:disabled),
+.btn-icon:focus-visible {
+  color: var(--err);
+  border-color: var(--danger-border);
+  background: var(--danger);
+}
+
+/* 无边框按钮：嵌在顶栏 / 工具栏里的轻量动作（例如折叠侧栏）用这一档。
+   与 .btn-icon 的区别是中性色——悬停不变红，红只是删除这类危险动作的语义。 */
+.btn-plain {
+  border-color: transparent;
+  background: transparent;
+  color: var(--icon);
+}
+
+.btn-plain:hover:not(:disabled),
+.btn-plain:focus-visible {
+  background: var(--surface-hover);
+  color: var(--text-strong);
 }
 
 /* ================= 动效 ================= */

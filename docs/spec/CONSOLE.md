@@ -19,7 +19,7 @@
 
 | 位置 | 作用 |
 | --- | --- |
-| `public/console/index.html` | 唯一入口：侧栏、顶栏、全局搜索、各页 `<section>` 占位、弹窗 |
+| `public/console/index.html` | 唯一入口：侧栏（底部是连接状态、版本号与新版本标签）、顶栏（折叠按钮 + 面包屑 + 全局搜索 + 主题 / 刷新两个无边框图标按钮，是 `<body>` 的直接子元素，窄屏排在导航之前）、各页 `<section>` 占位、弹窗（含「新版本」更新弹窗） |
 | `public/console/js/app.js` | 启动：加载页面片段、初始化路由、绑定全局交互 |
 | `public/console/js/router.js` | `consolePages` 路由表、`hydratePage()`（按需 fetch `pages/<name>/page.html` 与 `page.css`）、`parsePageHash()` / `onPageRoute()`（页面子路由）、hash 恢复、`onPageRefresh` |
 | `public/console/js/api.js` | 所有 `/api/*` 调用与错误归一 |
@@ -53,7 +53,7 @@ public/console/
 
 1. **一个组件一个目录**，`<name>.js` + `<name>.css` 同住，方便连样式一起搬；样式跟着组件走，不汇到公共文件里。
 2. **js 只导出工厂与绑定函数**：`xxxHtml(opts)` 返回 HTML 字符串、`bindXxx(root, opts)` 负责事件；不导出全局副作用、不在 import 时执行 DOM 操作。
-3. **css 自包含**：组件 css 只写自己的类名（`.searchbox`、`.modal`…），**不写标签选择器、不做全局重置**；颜色/圆角一律取 `var(--…)` 令牌。
+3. **css 自包含**：组件 css 只写自己的类名（`.searchbox`、`.modal`…），**不写标签选择器、不做全局重置**；颜色/圆角一律取 `var(--…)` 令牌。唯一例外是 `components/sidebar/sidebar.css`：折叠动画靠 `<html data-sidebar>` 上的属性选择器改外壳 `<body>` 的栅格列宽，因为被折叠的正是 `body` 的栅格，没有任何组件自己的类能表达它。
 4. **外观不许依赖标签属性**：不要用 `input[type=text]` 这种靠属性命中的规则当组件外观来源——漏写 `type` 就会退回浏览器默认样式。
 5. **页面专属组件先留在页内**：只服务一个页面、短期不会复用的，写在 `pages/<name>/page.js`；等第二个使用者出现再上提到 `components/`。
 6. **样式只在两处**：全局层（`css/`）与组件层（`components/*/*.css`）。页面 `page.css` 只写该页独有的布局微调。
@@ -63,7 +63,7 @@ public/console/
 - 全局层：`index.html` 里按 `tokens → base → layout → grid → 各组件样式 → utilities` 顺序 `<link>`（顺序不能改）。
 - 组件层：在 `index.html` 里逐个 `<link href="/console/components/<name>/<name>.css">`，放在全局层之后、页面片段之前。**不做 `@import` 聚合**。
 - 页面层：由 `router.hydratePage()` 动态插入 `pages/<name>/page.css`，天然最后生效。
-- 服务端：放行规则在 `src/bridge.js` 的 `GET /console/(css|components|js|img|fonts|pages|gate)/` 那一行（`src/http/static.mjs` 只校验前缀、穿越、符号链接与 MIME，没有目录白名单）。新增资源子目录时改这一处正则即可，安全边界不变。
+- 服务端：放行规则在 `src/bridge-runtime.js` 的 `GET /console/(css|components|js|img|fonts|pages|gate)/` 那一行（`src/http/static.mjs` 只校验前缀、穿越、符号链接与 MIME，没有目录白名单）。新增资源子目录时改这一处正则即可，安全边界不变。
 
 ### 2.2 数据新鲜度
 
@@ -106,9 +106,9 @@ hash 形状是 `#<page>[/<sub>[/<tab>]]`：`page` 必须在 `consolePages` 里�
 
 ### 3.2 栅格
 
-`css/grid.css` 提供 `.cols`（12 列）、`.col-1..12`、`.col-{sm,md,lg,xl}-*`、`.stack`（纵向堆叠）、`.cluster`（横向换行）。断点与上表一致，**移动优先 `min-width`**。
+页面根不再套外壳主网格：`main > section[data-page]` 是普通容器，页面里的块按纵向流排。需要分栏时**由区块自己声明**，用 `css/grid.css` 的 `.cols`（12 列）、`.col-1..12`、`.col-{sm,md,lg,xl}-*`、`.stack`（纵向堆叠）、`.cluster`（横向换行）。断点与上表一致，**移动优先 `min-width`**。
 
-**命名避让**：`.grid` 已是卡片两列网格、`.row` 已是工具栏行，所以栅格容器叫 `.cols`、列叫 `.col-*`——不要复用那两个名字。
+`.row` 仍是工具栏行；`.cols` 是显式栅格，不要给页面根加栅格类。
 
 ### 3.3 输入元素外观
 
@@ -136,10 +136,10 @@ cardHtml({ id, title, note, description, actions, body, footer, className, headI
 mountCard(host, spec)   // 替换宿主内容并返回 section
 ```
 
-- 固定输出 `<section class="card span-all">`，`title` 写成 `<h2>`；`note` 写成 `h2[data-note]`，由 CSS `::after` 渲染到卡片头右侧。
+- 固定输出 `<section class="card">`（不带位次类），`title` 写成 `<h2>`；`note` 写成 `h2[data-note]`，由 CSS `::after` 渲染到卡片头右侧。
 - `actions` 放卡片头右侧；`description` 是标题下的说明（HTML 片段，调用方负责转义）；`body` 包进 `.card-body`；`footer` 包进 `.card-foot`。
-- 卡片宿主用 `<div class="page-stack">`（`display:contents`），否则卡片会被宿主挤成半宽。
-- 页面切入动画不属于页面：它在壳层的路由表面上（`.page-heading` 与 `.grid` 一起淡入，规则见 §6）。页面 CSS/JS 不写 `animation` / `@keyframes`，新页面零配置自动获得。
+- 卡片宿主用 `.page`（页面根）或 `.stack-page`（页内纵向堆叠区），宿主自己负责 22px 间距；卡片不再靠 `span-all` 占位。
+- 页面切入动画不属于页面：它在壳层的路由表面上（`.page-heading` 与 `section[data-page]` 一起淡入，规则见 §6）。页面 CSS/JS 不写 `animation` / `@keyframes`，新页面零配置自动获得。
 - 无标题的分组卡用 `className:'is-group'` + `collapseHtml`，或只给 `body`。
 
 ### 4.2 折叠面板 `collapse`
@@ -152,6 +152,22 @@ hydrateCollapses(root)   // 恢复 persist 的展开状态（幂等）
 输出 `<details class="settings-group"><summary>…</summary><div class="settings-content">…</div></details>`。页面级「默认展开第一组 + 按页面记忆」由 `components/groups/groups.js` 的 `initGroups(host,{pageId})` 负责，**不要**再叠一层 persist。
 
 `plain: true` 加 `.is-plain`：去掉外框与底色，只留一行可点的小标题。用于**卡片内部的分类分组**（平台清单的两个分类）与**详情页的只读附注段**（原始声明）——这两种位置再套一张卡就会变成卡中卡。
+
+**折叠动画是公共口径，不在各组件里各写一套**：
+
+- 折叠卡片 / 折叠组（所有 `<details>`）：`css/base.css` 的 `details::details-content` 把内容盒 `block-size` 从 `0` 过渡到 `auto`，`content-visibility` 用 `allow-discrete` 延迟切换；组件只写外观。
+- 折叠表与树表：行高由单元格内容撑开、`<tr>` 自己过渡不了。`components/collapse/collapse.js` 的 `foldTable()` 在点击时把参与折叠的每个单元格内容包进 `.fold-clip`，由 `components/table/table.css` 过渡「内容高度（`height: 0 ↔ auto`）+ 单元格上下内边距」——行高随内容连续变化，子行是逐行长出来的，下方的行（包括页面上跟随的卡片）跟着连续移动，不会再「子行瞬间跳出、只有底部空框在收」。
+- 组件只提供 `apply`（真正的行显隐）与 `mark`（箭头/`aria-expanded` 立刻生效），动画与收尾时机都由 `foldTable` 统一管。
+- 时长与缓动只来自 `tokens.css` 的 `--fold-dur` / `--fold-ease`；`prefers-reduced-motion: reduce`、浏览器不支持 `interpolate-size: allow-keywords`、或一次折叠超过 80 行（逐行重排会卡）时直接切换，不跑动画、也不留 `.fold-clip` 包装。
+
+```js
+foldTable(tableWrap, {
+  open,
+  rows,                                  // 参与动画的行（展开给下面一层，收起给整棵子树）
+  apply: (value) => { /* 真正的行显隐 */ },
+  mark: (value) => { /* 箭头 / aria 立刻更新 */ },
+})
+```
 
 ### 4.3 标签 `tag`
 
@@ -196,29 +212,46 @@ await alertBox({ title, message, type })                                    // �
 
 替代浏览器原生 `confirm/alert`（401 门页除外）；内部复用 `components/modal` 的三段式弹窗，按钮带 `[data-box-confirm]` / `[data-box-cancel]`，UI 回归测试按这两个选择器自动确认。
 
+### 4.6b 图标 `icon`
+
+```js
+iconHtml({ icon, title, size, chip, tone, className })   // → HTML 片段
+normalizeIcon(icon, title)                              // → { kind, value }
+hydrateIcons(root) / observeIcons()                     // 内联 svg 与动态节点观察
+```
+
+- 页面上所有图标位都走这一份，不要在页面里另写字号或宽高。来源四种：`{ glyph }` 字形、`{ svg }` 包内 svg（路径或 data URL）、`{ src }` 位图、`{ font }` 外部图标库的 class（如 `bi bi-folder`）；直接传字符串时按后缀/空格/其它自动判定。
+- 尺寸五档：`xs` 18px（侧栏）、`sm` 24px、`md` 32px、`lg` 36px（详情页头）、`xl` 44px（列表卡片）；`chip` 加外框与底色（平台卡、插件卡那种图标块），不加就是裸图形。
+- svg 一律内联进 DOM（`[data-icon-src]` 占位 → 内联），因为 `<img>` 里的 `currentColor` 拿不到页面颜色，暗色主题下会糊进背景；位图没有这个问题，退回 `<img>` 按原色显示。data URL 自己 base64 解码（CSP 的 `connect-src` 拦 `fetch('data:')`）。
+
 ### 4.7 卡片 `tile`
 
 ```js
-tileHtml({ id, title, icon, badges, description, tags, error, actions, body, interactive, className })
+tileHtml({ id, title, icon, badges, meta, description, tags, facts, error, actions, body, interactive, className })
 ```
 
-- `badges` / `tags` / `actions` 是 HTML 片段（调用方转义文本）。
-- `icon` 是 `{ glyph | src, tone }`（`tone` = `accent`/`ok`/`warn`/`danger`）；**不传也渲染图标位**，内容取标题首字（`.tile-icon.is-default`）。这样 DOM 结构不因有无自定义图标而分叉，作者将来补图标只需传参。
+- `badges` / `actions` 是 HTML 片段（调用方转义文本）。
+- `meta` 是来源信息行（作者、星数、下载量这类一句话补充），与标题同排显示在图标右侧、标题下方，单行省略不换行；`facts` 是适用范围信息（平台、桥接版本这类），可给字符串或 `{ text, title }`，渲染在自定义标签下面，用描边样式与自定义标签区分（一个是分类、一个是声明条件）。卡片头部「图标 + 标题/来源两行」的结构与行距由 `.tile-head` 统一给，页面不要再各自写。
+- `tags` 是字符串数组，卡片只给一行：放不下时由 `fitTiles` 在行尾收成 `+n`（悬停列出被收起的标签），页面不写折叠逻辑。
+- `description` 固定两行、超出省略；`fitTiles` 量出溢出时补 `title`，悬停看全文。
+- `icon` 是 `{ glyph | src | svg | font, tone }`（`tone` = `accent`/`ok`/`warn`/`danger`），交给 `components/icon` 组件渲染；**不传也渲染图标位**，内容取标题首字（弱化一档）。这样 DOM 结构不因有无自定义图标而分叉，作者将来补图标只需传参。
 - 给了 `body` 就不再输出默认的标题/描述/标签行（此时图标也由调用方自己放）。
 - `interactive: true` 让整张卡可点：输出 `role="button"` + `tabindex="0"`，配合页面的点击委托（排除卡内的 `button` / `a`）与 `Enter` / 空格键进二级页。平台清单与插件清单就是这么用的。
-- 插件页、人格页与平台清单的列表都用它，样式 `.tile` / `.tile-head` / `.tile-icon` / `.tile-head-body` / `.tile-actions` 共享（均在 `components/tile/tile.css`）。
+- 渲染完调一次 `fitTiles(root)`（`import { fitTiles } from '../../components/tile/tile.js'`）：介绍的两行截断提示与标签行的 `+n` 都在这一步算；组件自己监听视口变化重测，页面不再各写 `resize`。
+- 插件页、人格页与平台清单的列表都用它，样式 `.tile` / `.tile-head` / `.tile-head-body` / `.tile-actions` 共享（均在 `components/tile/tile.css`）；图标位本身是 `components/icon` 的 `lg` 档带框图标块。
 
 ### 4.8 其它
 
 | 组件 | 导出 | 说明 |
 | --- | --- | --- |
 | `split-view` | `splitViewHtml({ id, listLabel, listHtml, detailHtml, empty, toolbar, className })` / `splitItemHtml({ key, title, meta, badges, active, attrs })` / `setSplitActive(root, key)` / `initSplitView(root, { onSelect, onEnter })` | 左栏宽度的唯一开关是 CSS 变量 `--split-list-w`（默认 `minmax(272px, 348px)`），页面在自己的 `page.css` 里对宿主作用域重设它，组件不接收宽度参数；`toolbar` 槽里放 `tableToolbarHtml()` 生成的工具栏（槽内搜索框按整栏撑开、工具栏不再留表格的上边距）；`split-detail` 是一列分节卡（flex column，卡间距 16px），多张 `cardHtml()` 直接放进去，不再另套容器；窄屏 ≤900px 自动上下堆叠。**现仅 MCP 页使用**，并把 `--split-list-w` 重设为 `minmax(300px, 360px)`：平台页已改为「卡片网格清单 + 二级页」（见 [CONSOLE_FORMS.md](./CONSOLE_FORMS.md) §4），不再适合塞进两栏 |
-| `table` | `tableHtml(columns, rows)` / `dataTableHtml({ columns, rows, …, fit })` / `tableToolbarHtml({ … })` | 页面不许手写表格骨架；工具栏 + 表体 + 分页的完整表格用 `dataTableHtml`。键值表（属性 / 开关这类两三列的短表）传 `fit: true` 去掉 1000px 最小宽度，否则会在分栏右栏、窄卡片里溢出并被硬切 |
-| `tabs` | `tabsHtml({ items, active, attr, compact, label, id, className })` / `initTabs(container, { attr, panelAttr, panels, persist, onChange, panelOf })` | 页内分段标签的唯一实现：标签条 + 面板显隐 + 可选的 `localStorage` 记忆。`items` 里给 `count` 就渲染计数槽，之后用 `setCount(id, n)` 更新；多个标签共用一块面板时传 `panelOf(id)` 映射面板名（黑话页的「待研究 / 已研究」同用候选列表）。键盘 Home/End/左右箭头换焦，`select(id)` 同时同步 `aria-selected` 与 `tabindex`。页面不再手写 `.page-tabs` 标记或自己绑点击 |
+| `table` | `tableHtml(columns, rows)` / `dataTableHtml({ columns, rows, …, fit })` / `tableToolbarHtml({ … })` | 页面不许手写表格骨架；工具栏 + 表体 + 分页的完整表格用 `dataTableHtml`。键值表（属性 / 开关这类两三列的短表）传 `fit: true` 去掉 1000px 最小宽度，否则会在分栏右栏、窄卡片里溢出并被硬切。卡片墙（`.tile-list`）要分页时用导出的 `pagerHtml(page, pages)` + `bindPager(nav, { page, pages, onPage })`，与表格共用同一套 `.pager` 样式，页面不另写分页标记 |
+| `tabs` | `tabsHtml({ items, active, attr, compact, label, id, className })` / `initTabs(container, { attr, panelAttr, panels, persist, onChange, panelOf })` | 页内分段标签的唯一实现：标签条 + 面板显隐 + 可选的 `localStorage` 记忆。`items` 里给 `count` 就渲染计数槽，之后用 `setCount(id, n)` 更新；多个标签共用一块面板时传 `panelOf(id)` 映射面板名（分栏共用候选列表的页面）。键盘 Home/End/左右箭头换焦，`select(id)` 同时同步 `aria-selected` 与 `tabindex`。页面不再手写 `.page-tabs` 标记或自己绑点击 |
 | `detail-head` | `detailHeadHtml({ title, code, meta, badges, backLabel })` | 二级页页头：返回按钮（`data-detail-back`，点击由页面的事件委托接住）+ 标题 + 可选的 `code` 次级标识 + 一行说明 + 右侧徽标。`title` / `code` / `backLabel` 由组件转义，`meta` 与 `badges` 是已渲染的片段（调用方转义）。样式 `components/detail-head/detail-head.css` 写 `grid-column: 1 / -1`，直接放进 `display:contents` 的二级页外壳即可；现在它放在 `detail-panel` 大卡里，那条网格声明在卡内不再生效（卡不是网格容器）；平台详情与插件详情共用 |
 | `key-value` | `keyValueHtml({ rows, columns })` | 键值网格：把两三列、行数又少的「属性 / 值」表格摊成「两对一行」（`columns` 可 1–3）。值可以是 HTML 片段（标签、代码、补充说明），调用方转义；一行放不下就只开一对（`columns: 1`），长值给 row 加 `wide` 独占整行。**短属性优先用它，不要用 `dataTableHtml`**——两列表格会一屏只放十行、剩下都是留白，还给人「这是可排序数据集」的错觉 |
 | `detail-panel` | `detailPanelHtml({ body })` / `detailSectionHtml({ title, note, actions, body })` / `detailCardHtml({ title, note, value, text, hint, actions, body })` / `detailCardsHtml(cards, { wide })` | 详情页版面：**整页就是一张大卡**，页头、结论句、标签条与面板都在卡里；卡内按分区排，分区之间靠分隔线分层；分区里的短内容用带边框小卡（`.detail-panel-card`），给 `value` 就是「标签 / 数值 / 脚注」的数字卡，`wide` 用于药丸清单或带表单的一组。大卡里再挂 `cardHtml` 的组件（平台、行为档案）会被统一降成小卡外观。**详情页不要再用多张 `.card` 平铺，也不要把页头留在卡外** |
-| `search-box` | `searchBoxHtml({ id, placeholder, value, label, className })` / `bindSearchBox(input, onQuery, { onEnter })` | 固定产出 `type="search"` + `class="search-box"`，宽度用 `input.search-box--w240` 而不是工具类 |
+| `sidebar` | `initSidebar({ scope, root, toggle })` → `{ state, set, toggle }` | 侧栏外壳（`.sidebar` 与 `<body>` 的栅格）留在 `css/layout.css`，内部结构与折叠动画都在 `components/sidebar/sidebar.css`。折叠状态写在 `<html data-sidebar="expanded\|collapsed">`；初值由**非 module 的 `js/sidebar-boot.js`** 在样式表之前先写（与 `theme-boot.js` 同理，否则首屏会先按展开画一遍再收起），`initSidebar()` 只在之后接管。折叠是**迷你态**而不是消失：栅格收到 `64px`（动画就是 `grid-template-columns` 的 `.26s` 过渡，`prefers-reduced-motion` 时关掉），品牌只留图形、`.nav-label` 换成分隔线、`.nav-text` 收起、`.nav-count` 变成图标右上角小角标、底部只留连接状态的圆点，**导航图标仍可点、仍能切页**，所以折叠态不挂 `inert` / `aria-hidden`；按钮同步 `aria-expanded` / `aria-label`（折叠侧栏 / 展开侧栏），localStorage 键 `qq-console-sidebar`；≤760px 折叠不生效（窄屏走顶部横条，并隐藏底部状态 / 版本那一行与品牌标题行）。折叠按钮 `.nav-toggle` 与顶栏主题、刷新按钮同一档：`.btn.btn-plain` + 无边框（`css/base.css` + `css/layout.css` 的 `.icon-button`），页面不写自己的折叠逻辑 |
+| `search-box` | `searchBoxHtml({ id, placeholder, value, label, className })` / `bindSearchBox(input, onQuery, { onEnter })` | 固定产出 `type="search"` + `class="search-box"`，宽度用 `input.search-box--w240` 而不是工具类。现在**只有顶栏一份**（`#consoleSearch`），页面里不再放搜索框 |
 | `modal` | 三段式弹窗 | 被 `message-box` 复用 |
 | `form` | 见 [CONSOLE_FORMS.md](./CONSOLE_FORMS.md) | 表单控件工厂与 `createForm()` |
 
@@ -228,9 +261,11 @@ tileHtml({ id, title, icon, badges, description, tags, error, actions, body, int
 
 **根因**：页面里的搜索框写成 `<input class="u-maxw-240 search-box">`，**没有 `type` 属性**；而输入框基础外观规则当时是 `input[type=text],input[type=search],…`。`[type]` 不匹配 → 整条规则不生效 → 只剩浏览器默认描边。
 
-**做法**：组件固定产出 `type="search"`；`input.search-box` 自包含声明背景/描边/圆角/内距/字号与 Safari 原生装饰；全局层不再写搜索框外观；静态断言锁住「`input.search-box` 是唯一定义处、5 个页面搜索框都带 `type="search"`」。
+**做法**：组件固定产出 `type="search"`；`input.search-box` 自包含声明背景/描边/圆角/内距/字号与 Safari 原生装饰；全局层不再写搜索框外观；静态断言锁住「`input.search-box` 是唯一定义处、`#consoleSearch` 带 `type="search"`」。
 
-**判据**：1440 宽下三页与右上角的搜索框在描边、圆角、高度、字号上一致；`node scripts/test-console-static.mjs` 通过；把 `type` 或 class 删掉时断言能红。
+**现状**：原来 `.page-heading` 里那个搜索框会随每页重复出现，现已删掉，全局搜索只剩顶栏一份（`#consoleSearch` + `#searchResults`，`positionConsoleSearch()` 用 `position:fixed` 定位结果面板）；表格自己的本地筛选（`tableToolbarHtml` 的 `search`）仍留在工具栏里，与全局导航搜索是两件事。
+
+**判据**：1440 宽下顶栏搜索框在描边、圆角、高度、字号上只有一份定义；`node scripts/test-console-static.mjs` 通过；把 `type` 或 class 删掉时断言能红。
 
 ---
 
@@ -249,8 +284,8 @@ tileHtml({ id, title, icon, badges, description, tags, error, actions, body, int
 - **每个 DOM id 存在且唯一**（`scripts/test-console-ui.mjs` 的 `Legacy config IDs remain present and every DOM ID is unique`）。
 - **写载荷基线原样**（`scripts/console-ui-contracts.json`，逐条比对 `method` + `path` + `body`）：统计面板、平台注册表、会话档案、配置写入这些既有写口都在基线里；改造后新增的只读页面与平台详情改版不进基线，由专项用例覆盖。
 - **基线是改造前的快照**：录制时控制台仍是 `scripts/fixtures/console.before.html` 那一版，所以基线只认「改造前就有的写口」。改造后新加的写口不进基线（每条都有专项用例），由夹具的 `unknownRequests` 兜住「调了没人认领的路线」。
-- 14 个导航目标（`consolePages` 的键，按「管理 / 聊天行为 / 扩展」三组平铺）全部可达、轮询不清草稿；移动/平板无文档级横向溢出；深色模式跟随系统偏好；`prefers-reduced-motion` 关装饰动画。
-- **切入动画只有一个来源**：`css/layout.css` 的 `#mainContent.is-entering > .page-heading` 与 `> .grid`，由 `js/router.js` 在每次切页时「移除 → 回流 → 重新加上」重放；页面 CSS 不得出现 `@keyframes` / `animation`（`scripts/test-console-static.mjs` 会拦）。页面宿主 `.page-stack` 是 `display:contents`，把动画挂在宿主上不会生效，这正是它必须留在壳层的原因。
+- 12 个导航目标（`consolePages` 的键，按「管理 / 聊天行为 / 扩展」三组平铺）全部可达、轮询不清草稿；移动/平板无文档级横向溢出；深色模式跟随系统偏好；`prefers-reduced-motion` 关装饰动画。
+- **切入动画只有一个来源**：`css/layout.css` 的 `#mainContent.is-entering > .page-heading` 与 `> section[data-page]`，由 `js/router.js` 在每次切页时「移除 → 回流 → 重新加上」重放；页面 CSS 不得出现 `@keyframes` / `animation`（`scripts/test-console-static.mjs` 会拦）。
 
 契约确实变了才重录：`node scripts/test-console-ui.mjs --accept-contracts`，并在提交信息里写明原因。
 
@@ -260,7 +295,7 @@ tileHtml({ id, title, icon, badges, description, tags, error, actions, body, int
 
 | 门禁 | 覆盖什么 |
 | --- | --- |
-| `node scripts/test-console-static.mjs` | 结构约定：页面必须用 `tableHtml`、不许手写 `className='meta ok\|err'`、组件导出齐全、`input.search-box` 唯一定义、页面搜索框带 `type` |
+| `node scripts/test-console-static.mjs` | 结构约定：页面必须用 `tableHtml`、不许手写 `className='meta ok\|err'`、组件导出齐全、`input.search-box` 唯一定义在顶栏且带 `type`、页面里不得再出现搜索框；市场面板不许出现分类枚举表、分页必须复用 `pagerHtml` |
 | `PLAYWRIGHT_MODULE=playwright-core npm run test:console-ui` | 浏览器回归：点得动、请求发得出、29 条写载荷契约基线、几何与分页、移动端无横向溢出 |
 | `npm run test:audit` | 全量脚本回归（提交前必跑） |
 | 截图 | 视觉一致性：`sessions` / `platforms` / `persona` / `overview` 三档（1440 / 1180 / 760） |
@@ -295,9 +330,9 @@ tileHtml({ id, title, icon, badges, description, tags, error, actions, body, int
 
 ---
 
-## 9. Agent 平台 / 预设 / 权限的界面口径
+## 9. Agent 平台 / 预设 / 权限 / 扩展页的界面口径
 
-这四块界面共用一条规矩：**值从哪来写清、写口只有一个**。三条轴与存储分层见
+这些界面共用一条规矩：**值从哪来写清、写口只有一个**。三条轴与存储分层见
 [PROFILES_MODEL.md](./PROFILES_MODEL.md) §1.1 / §1.2，权限条目透传与守卫见
 [PRESET_PERMISSION_MODEL.md](./PERMISSION_PRESET_MODEL.md) §三 / §四。
 
@@ -314,14 +349,34 @@ tileHtml({ id, title, icon, badges, description, tags, error, actions, body, int
 | 会话详情›显示名 | `GET /api/sessions` 的 `displayName` / `health` | `POST /api/session/rename`（唯一写口） | 列表行「重命名」按钮打开弹窗（没有 `sessionId` 时置灰）；它同时改对端标题与档案 `displayName`，详情头部只读。`PATCH /profile` 收到 `displayName` 一律 400 |
 | 运行总览›指标格「用户平台」 | 注册表快照（`listPlatforms('user')` 的 `inboundState`） | 无（只读） | 格子里是**已连接的用户侧平台条数**，不是某个平台名：判据是每条实例的入站结论 `inboundState.state === 'open'`（真的在收），不是「默认出站实例是哪个」。`title` 写「x / y 条用户实例已接管：名称」，不让一个数字没有分母；注册表未就绪时写 `—`。副行仍是上游健康摘要（`#metricUpstream`） |
 | 全局配置›权限条目 | `GET /api/config/permission`（`options` 条目清单 + `default`） | `POST /api/config/permission` | 选项就是执行体权限目录（`permissionPresets.catalog()`）给的条目名，桥接不自建等级表；写口径只有 `default` 一项，没有总开关、没有限时授权。目录不可用时保留原值并标「目录不可用」，不静默清空 |
+| 插件页（已安装 / 市场） | 已安装与源清单 `GET /api/plugins`（含 `market.indexes`、`market.active` 与 `market.tools`）；市场条目 `GET /api/plugins/market?source=`；条目详情 `GET /api/plugins/market/detail?source=&name=` | `POST /api/plugins/<id>/<enable\|disable\|reload>`、`DELETE /api/plugins/<id>`、`GET\|POST /api/plugins/market/indexes`、`POST /api/plugins/reload`、`PATCH /api/plugins/settings`（运行设置与 `market.tools`）、`POST /api/plugins/market/install {url}`、`GET\|POST /api/plugins/<id>/update` | 「已安装 / 市场」是**同一张卡里的两个页内标签**（`tabsHtml` + `initTabs`），不写 hash——`market` 与插件 id 同名，会撞 `#plugins/<id>` 子路由。两个标签共用一条工具栏与同一套卡片墙：已安装 = 刷新 + 状态筛选 + 搜索 + 计数 + 「插件设置」「全部重载」，市场 = 刷新索引 + 搜索 + 分类 + 排序 + 计数 + 「索引源」「通过链接安装」；**分类与排序只用索引里真实出现过的值**，源里没有分类就整个下拉不出现，不写死枚举。两者都用 `.tile-list` 排卡片，超过一页才出 `.pager`（复用 `pagerHtml`）。运行设置与安装通道不占卡片：两者都进「插件设置」弹窗，形制与会话详情弹窗一致。插件只有一种二级页 `#plugins/<id>`，已安装卡片与市场条目进的是同一个：市场来源的条目在详情头多一行「市场：<源> · <版本>」与安装 / 更新按钮，其余版面完全一致。已安装卡片的版本标签在有新版时变金色并带 ↑，只作提示、不可点击（悬停文案与市场卡片一致：`有新版本：v<已装> → v<最新>`）；详情页在有新版时页头多一个主色「更新」按钮（不显示版本号）。状态动作分色：启用绿、停用黄，列表卡片与详情页同一套 |
 
-三条落地细节：
+四条落地细节：
 
 - **一次取全**：会话详情不复述平台声明面，`/agent` 只为「在新平台上重开」取 `instanceForeign`；平台清单与二级页共用一份注册表快照，切标签不重拉。
+- **插件详情概览**：先「市场信息」四张卡（版本 / 作者 / 下载量 / 星标，位置固定、缺数据写 `—`，不进基本信息表），后「基本信息」——每条都显示、没有值写 `—`（版本、作者、发布时间、仓库、分类、标签、平台、桥接版本、API 版本、传输与 Agent、注入块）；名称、id、描述、状态由页头承担，不重复。注入块用标签列出块 id。装上之后才有的事实全部在「审计」页：来源（`市场 · <索引名>` / `内置` / `未知`）、加载于、文件修改于、入口、权限、钩子、命令、动作、钩子调用/调用失败/热重载/本轮注入四张计数卡、最近错误（没有记录也写「没有记录」）与最近 12 条审计记录；计数的注脚写明「本次启动以来的进程内值，重启归零」。「仓库」取市场条目的 `repository.url`，没有就回落 `homepage`，只显示 `owner/repo`。
 - **写口只有一个**：会话的两项运行参数（预设开关 / 权限条目）只走 `PATCH /api/sessions/<key>/profile`，默认 Agent 平台只走 `POST /api/config/runtime`（不混进平台配置），全局权限条目只走 `POST /api/config/permission`，行为只走 `PUT /api/platforms/<id>/behavior`（会话页只读）。同一个值出现第二个写口就是缺陷。
 - **失败写在块内**：写后回读不一致、写口拒绝（409）都在块内联报错，不弹全局 toast、不静默改回。
 
 ---
+
+### 日志与运维
+
+`operations` 的标签依次为「日志」「对话」「运维操作」。日志设置通过工具栏按钮打开标准弹窗。两端共用 `components/terminal/log-reader.js`，由 `terminalHtml` 和 `terminalLineHtml` 渲染终端，表单、工具栏和状态摘要使用共用组件。桥接与控制中心分别提供鉴权与操作确认。定制日志行前缀时通过 `formatPrefix(row)` 提供纯文本，正文单独取自 `row.message`。终端按容器可用宽度排版，换行保留正文自身的缩进。接口见[运维规范](OPS_SPEC.md)。
+
+工具栏使用 `tableToolbarHtml`，最左侧用 `leading` 放筛选按钮，接着排列来源、级别、启动批次和搜索框。切换来源后重置批次。右侧依次为日志设置、清屏和全屏。清屏仅清空当前显示，保留查询条件和日志订阅。搜索停顿 300 毫秒或按回车时提交。打开筛选弹窗时按来源和批次加载候选，组件与事件名联动，平台和插件合并登记项和实际记录值。共用选择控件，保留已选值。筛选弹窗使用独立草稿，取消保留查询，重置清除全部条件。设置和详情使用 `modalHtml`，内容区采用 `card-stack`、`surface` 卡片和折叠组。关联日志在展开后加载，使用自适应宽度的分页表格。
+
+`logViewer` 接受宿主提供的 `client` 和来源命名函数。进入日志视图时查询最新一页并按游标订阅。选中文字或上翻时保留位置，到顶自动加载，回到底部继续跟随。
+
+| 选项 | 用法 |
+| --- | --- |
+| `toolbar` | 传 `false` 隐藏工具栏，也可用对象选择 `sources`、`level`、`batch`、`advanced`、`search`、`settings`、`clear`、`screen`，通过 `extra` 提供额外筛选项 |
+| `source` | 限定来源，切换时调用 `open(source)`，隐藏时调用 `leave()` 释放订阅 |
+| `fill` | 在高度受限的容器内占满剩余空间，日志行在组件内部滚动 |
+| `details`、`history` | 分别控制点击详情和向上加载历史 |
+| `command` | 提供执行函数时通过 `bindTerminalCommand` 启用命令输入。执行权限和确认由宿主负责 |
+
+控制中心的服务详情使用无工具栏的只读模式，接口平台提供来源和最低级别筛选，命令输入仅在控制中心「日志」启用。对话列表使用 `dataTableHtml`，预览使用 `transcriptPreview` 和标准弹窗，正文以纯文本展示。
 
 ## 10. 不做的事
 
@@ -329,3 +384,9 @@ tileHtml({ id, title, icon, badges, description, tags, error, actions, body, int
 - 不引 CSS 预处理器：变量已用 CSS 自定义属性表达。
 - 不引 Bootstrap 整包：只是借它的组织与纪律。现有令牌与组件已够用，整包替换等于全量重录 29 条契约。
 - 不做运行时组件注册（插件 UI 是另一件事，见 [HTTP_BOUNDARY.md](./HTTP_BOUNDARY.md) 的插件 UI 沙箱）。
+
+## 提示词结构与人格
+
+节点表沿用树表、筛选和标签组件。按服务端 `paths` 过滤回合，不从续谈推断在途追加。最近记录区分短提醒、全文、引用、系统确认和待确认。全局统计不代表某一会话的当前规则。
+
+会话预览分别展示预计系统正文、脱敏消息、按需入口和节点结果。未执行动态取数的项目单独标记。人格卡标记管理员确认的修订，保存前说明授权范围。会话管理显示已选人格及其投递状态。接口见[提示词结构](PROMPT_STRUCTURE.md)。

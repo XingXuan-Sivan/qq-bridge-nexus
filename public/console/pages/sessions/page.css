@@ -72,7 +72,7 @@
 .session-detail-grid .settings-content > .meta {
   margin: var(--space-3) 0 var(--space-5);
 }
-/* 关联/危险操作是 .settings-group 折叠卡：它自带 margin-top，放进栅格会被 gap 叠加成双倍间距。 */
+/* 危险操作是 .settings-group 折叠卡：它自带 margin-top，放进栅格会被 gap 叠加成双倍间距。 */
 .session-detail-grid > .settings-group {
   margin-top: 0;
 }

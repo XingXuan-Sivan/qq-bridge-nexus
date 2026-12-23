@@ -60,7 +60,7 @@ test('原因分类：中断、鉴权、HTTP 状态、其他；标签是中文且
 });
 
 test('桥接接线：健康度与探活都取自连接层，桥接只拿结果记账', () => {
-  const src = fs.readFileSync(path.join(root, 'src', 'bridge.js'), 'utf8');
+  const src = fs.readFileSync(path.join(root, 'src', 'bridge-runtime.js'), 'utf8');
   const fn = src.slice(src.indexOf('const checkDsh = async () => {'), src.indexOf('let controllerInitPromise = null;'));
   assert.match(src, /const agentHealth = agentRuntime\(\)\.health\(\{ threshold: 2 \}\);/);
   assert.match(src, /const agentProbe = agentRuntime\(\)\.probe\(\);/);

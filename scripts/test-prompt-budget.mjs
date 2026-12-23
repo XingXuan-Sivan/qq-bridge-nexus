@@ -108,3 +108,20 @@ test('没写过文件时 stats 全零、last 为空', (t) => {
   assert.equal(stats.overThreshold, 0);
   assert.deepEqual(stats.blocks, []);
 });
+
+test('分开统计空结果和追加，过滤非本时机并在窗口到期后刷新', () => {
+  let at = BASE;
+  const { log, cleanup } = tmpLog({ now: () => at });
+  try {
+    for (const [k, status, chars] of [['wake', 'no-match', 0], ['continuity', 'timing', 0], ['midturn', 'full', 17]]) {
+      log.record({ ...entry(at, { blocks: [block('probe', chars, chars ? 'full' : 'omit', status)] }), k });
+    }
+    const { deliveries } = log.stats().blocks[0];
+    assert.equal(deliveries.wake.included, 0);
+    assert.equal(deliveries.wake.last.status, 'no-match');
+    assert.equal(deliveries.midturn.included, 1);
+    assert.equal(deliveries.continuity, undefined);
+    at += HOUR * 25;
+    assert.equal(log.stats().samples, 0);
+  } finally { cleanup(); }
+});

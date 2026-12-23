@@ -1,7 +1,8 @@
+import { mediaRefFromSegment } from '../src/user-side/adapters/qq/media-ref.mjs';
 // #3 媒体载体与注册表：开放词表、四个注册点、策略收敛，以及 MediaRef 的段归一化。
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { KNOWN_MEDIA_KINDS, hasReference, makeMediaRef, mediaRefFromSegment } from '../src/media/types.mjs';
+import { KNOWN_MEDIA_KINDS, hasReference, makeMediaRef } from '../src/media/types.mjs';
 import { createMediaRegistry } from '../src/media/registry.mjs';
 
 function plainRegistry() {
@@ -124,10 +125,10 @@ test('注册表：同一策略的多个实现按配置清单优先，点名的�
   registry.registerTransformer({ id: 'whisper', kinds: ['audio'], strategy: 'transcribe', run: () => ({ text: 'whisper' }) });
   registry.registerTransformer({ id: 'local', kinds: ['audio'], strategy: 'transcribe', run: () => ({ text: 'local' }) });
 
-  // 没有清单时用第一个注册的。
-  assert.equal(registry.transformerFor('audio', 'transcribe').id, 'whisper');
-  // 清单点名 local，就按清单走。
-  assert.equal(registry.transformerFor('audio', 'transcribe', ['local']).id, 'local');
+  // 同优先级按组件 ID 稳定排序。
+  assert.equal(registry.transformerFor('audio', 'transcribe').id, 'local');
+  // 清单点名 whisper，就按清单走。
+  assert.equal(registry.transformerFor('audio', 'transcribe', ['whisper']).id, 'whisper');
   // 清单里有不认识 / 不匹配的 id 时跳过，继续往后找。
   assert.equal(registry.transformerFor('audio', 'transcribe', ['nope', 'local']).id, 'local');
   // 点名的都不可用时返回 null，绝不悄悄换成用户没选的组件。

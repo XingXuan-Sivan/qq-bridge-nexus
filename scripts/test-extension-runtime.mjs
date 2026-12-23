@@ -37,9 +37,10 @@ test('MCP runtime：状态机、调用与参数校验、错误隔离', async () 
       inputSchema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] },
     }],
   });
+  const records = [];
   const runtime = createMcpRuntime({
     store,
-    logsDir: path.join(root, 'logs'),
+    record: (id, text) => records.push({ id, text }),
     createConnection: async (config) => {
       if (config.id === 'broken') throw new Error('连接被拒绝');
       return createConnection(config);
@@ -60,7 +61,7 @@ test('MCP runtime：状态机、调用与参数校验、错误隔离', async () 
 
   const refreshed = await runtime.listTools('demo', { refresh: true });
   assert.equal(refreshed.length, 1);
-  assert.ok(runtime.logs('demo').some((line) => line.includes('connected')));
+  assert.ok(records.some(r=>r.id==='demo' && r.text.includes('connected')));
 
   await runtime.shutdown();
   assert.equal(runtime.list().find((item) => item.id === 'demo').status, 'stopped');
@@ -71,9 +72,10 @@ test('MCP runtime：test() 不落运行态，超时转为可读错误', async ()
   const root = tempRoot('runtime-timeout');
   const store = createMcpStore({ root: path.join(root, 'mcp') });
   store.save('slow', { name: '慢', transport: 'stdio', command: 'node', args: ['slow.mjs'], timeoutMs: 1000 });
+  const records = [];
   const runtime = createMcpRuntime({
     store,
-    logsDir: path.join(root, 'logs'),
+    record: (id, text) => records.push({ id, text }),
     createConnection: fakeConnection({
       tools: [{ name: 'wait', description: '', inputSchema: { type: 'object', properties: {} } }],
       call: () => new Promise(() => {}),

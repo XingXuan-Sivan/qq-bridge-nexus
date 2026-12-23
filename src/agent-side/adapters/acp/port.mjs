@@ -456,6 +456,10 @@ export function createAcpPort({
         if (text) blocks.push({ type: 'text', text });
         continue;
       }
+      if (type === 'audio' && agentCapabilities?.promptCapabilities?.audio === true && part.data) {
+        blocks.push({ type, mimeType: part.mediaType, data: part.data });
+        continue;
+      }
       if (type === 'image') {
         const data = String(part?.data ?? '');
         if (!data) continue;
@@ -479,6 +483,10 @@ export function createAcpPort({
   // ── impl ──────────────────────────────────────────────────────────────────
 
   const impl = {
+    inputModalities() {
+      const caps = agentCapabilities?.promptCapabilities;
+      return ['text', ...(caps?.image === true ? ['image'] : []), ...(caps?.audio === true ? ['audio'] : [])];
+    },
     // ── 核心 ───────────────────────────────────────────────────────────────
 
     /**

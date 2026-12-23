@@ -19,7 +19,7 @@
  * @param {(key: string, mode: string) => string|null|undefined} deps.modePreset  该模式下要挂的执行体 preset
  * @param {(key: string) => string|null|undefined} [deps.getModel] 会话级模型签名（未指定返回空）
  */
-export function createSessionPolicy({ getMode, modePreset, getModel } = {}) {
+export function createSessionPolicy({ getMode, modePreset, getModel, getRole } = {}) {
   if (typeof getMode !== 'function') throw new TypeError('createSessionPolicy: getMode 必须是函数');
   if (typeof modePreset !== 'function') throw new TypeError('createSessionPolicy: modePreset 必须是函数');
 
@@ -32,6 +32,7 @@ export function createSessionPolicy({ getMode, modePreset, getModel } = {}) {
       mode,
       modePreset(key, mode) ?? '',
       ...(model ? [model] : []),
+      ...(getRole ? [{ role: getRole(key) }] : []),
     ]);
   }
 

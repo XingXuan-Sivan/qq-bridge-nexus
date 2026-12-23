@@ -1,5 +1,40 @@
-/* 插件页：清单是三张卡（桥接插件 / 运行设置 / 安装插件），详情是同页二级路由（#plugins/<id>）。
-   这里只写详情里那两块「不是卡片」的内容：审计正文与空配置提示。 */
+/* 分区面板（已安装 / 市场）在页面根里占一段：面板里的卡片按面板自己的纵向间距排。
+   隐藏时整块退出布局。 */
+[data-plugins-panel] {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  min-width: 0;
+}
+
+[data-plugins-panel][hidden] {
+  display: none;
+}
+
+/* 「说明」按正文行长居中排版。窄屏沿用详情卡的留白，宽屏再加两侧间距。 */
+[data-plugin-section="detail"] {
+  padding-inline: clamp(0px, 8% - 40px, var(--space-8));
+}
+
+[data-plugin-section="detail"] .markdown-body {
+  max-width: 74em;
+  margin-inline: auto;
+  padding-block: var(--space-4) var(--space-6);
+  line-height: 1.9;
+}
+
+[data-plugin-section="detail"] .markdown-body > p:not(:last-child) {
+  margin-bottom: var(--space-6);
+}
+
+[data-plugin-section="detail"] .markdown-body > :is(h2, h3, h4):not(:first-child) {
+  margin-top: 2em;
+}
+
+/* 行内配置可换行，保留代码块原有的缩进与横向滚动。 */
+[data-plugin-section="detail"] .markdown-body :not(pre) > code {
+  white-space: normal;
+}
 
 /* 审计正文与原始配置：等宽、限高可滚动，长行折行而不是横向拖。 */
 .plugin-log-pre {
@@ -23,4 +58,76 @@
   border-radius: var(--radius-sm);
   color: var(--text-secondary);
   font-size: 12px;
+}
+
+/* 「界面」标签：插件自己的页面直接铺在内容区，不套卡片、不加说明。 */
+.plugin-surface {
+  min-width: 0;
+}
+
+/* 市场的工具栏、提示条与卡片墙是三个块：间距落在卡片内容层，纵向统一一档，
+   提示条（alert）自身不带外边距，靠这里的 gap 与工具栏、列表拉开。 */
+[data-plugins-panel="market"] .card-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+/* 索引源弹窗：一行一个源，左边名称与地址、右边垃圾桶。
+   生效的那行用与插件卡片选中同一组状态变量描边加浅底，不另造一套选中色。 */
+.market-source-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.market-source {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+
+/* 悬停只换底色，不动边框：边框是「当前生效」的线索，两种状态叠在一起也不冲突。 */
+.market-source:hover {
+  background: var(--surface-hover);
+}
+
+/* 当前生效：底色与其它行一致，只用边框高亮，卡片不因为选中而变色。 */
+.market-source.is-active {
+  border-color: var(--accent-border-active);
+}
+
+.market-source-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.market-source-main .meta {
+  overflow-wrap: anywhere;
+}
+/* 弹窗正文竖排：列表、添加行、说明各占一段，间距只在这里给，子元素不带外边距。 */
+.market-sources {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.market-source-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.market-source-add {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
 }

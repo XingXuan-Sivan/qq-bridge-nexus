@@ -4,11 +4,9 @@
 
 import { toast } from '../components/message/message.js';
 
-/** 右上角短提示：旧调用点保持原签名，内部按文案前缀推断类型。 */
-export function showConsoleToast(message) {
-  const text = String(message ?? '');
-  const type = text.startsWith('❌') ? 'danger' : text.startsWith('⚠') ? 'warning' : text.startsWith('✅') ? 'success' : 'info';
-  toast({ type, message: text });
+/** 右上角短提示：调用方显式给级别（info / success / warning / danger），颜色与图标都按级别取令牌。 */
+export function showConsoleToast(message, type = 'info') {
+  toast({ type, message: String(message ?? '') });
 }
 
 /** HTML 转义：所有从接口拿到的文本进模板前都要过这里。 */
@@ -84,11 +82,11 @@ root.querySelectorAll('input,select,textarea').forEach(input => {
     }
     input.setAttribute('aria-label', label.textContent.trim() + (siblings.length > 1 ? (siblings.indexOf(input) === 0 ? '（下限）' : '（上限）') : ''));
   } else {
-    const names = { consoleTokenInput: '新的控制台访问令牌', closedPreset: '封闭 Agent 使用的 DSH 预设', tsKind: '测试消息目标类型', aiNotifyKind: '后台提醒目标类型', sStateKey: '一代仿真会话', v2SessionSelect: '二代仿真白名单会话', slangLimitCand: '候选词显示数量', slangLimitConfirmed: '已确认词显示数量', slangLimitRejected: '已拒绝词显示数量' };
+    const names = { consoleTokenInput: '新的控制台访问令牌', closedPreset: '封闭 Agent 使用的 DSH 预设', tsKind: '测试消息目标类型', aiNotifyKind: '后台提醒目标类型', sStateKey: '一代仿真会话', v2SessionSelect: '二代仿真白名单会话' };
     input.setAttribute('aria-label', names[input.id] || input.placeholder || input.closest('section')?.querySelector('h2')?.textContent || '设置');
   }
 });
-const primaryActions = ['roleSet','roleCreate','socialSave','v2ConfigSave','v2ConfigSaveTop','wlSave','secSave','consoleTokenSave','tsSend','aiNotifySend','slangAdd','slangConfigSave','slangModalDirectConfirm'];
+const primaryActions = ['roleSet','roleCreate','socialSave','v2ConfigSave','v2ConfigSaveTop','wlSave','secSave','consoleTokenSave','tsSend','aiNotifySend'];
 primaryActions.forEach(id => root.querySelector('#' + id)?.classList.add('primary'));
 root.querySelectorAll('.meta[id$="Msg"], .meta[id$="Msg2"]').forEach(el => el.setAttribute('role','status'));
 }

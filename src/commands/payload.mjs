@@ -1,26 +1,27 @@
-// /api/commands 的响应体（P7 第二步从 bridge.js 抽出的组装逻辑）。
+// 命令清单接口：控制台按注册表自动渲染，接口只负责把扁平节点拼成树。
 //
-// 三个来源分开返回，页面自己标来源；桥接不假装能管 DSH 的命令与工具（见 docs/spec/COMMAND_REGISTRY.md）。
-// 这里只做分组与常量清单，不碰注册表的内部结构——入参就是 registry.list() 的结果数组。
+// 输出里没有别的东西：命令清单之外的能力（工具、执行体自己的命令）不属于这张表。
 
-/** DSH 自己的斜杠命令：桥接只在特定时机调用，执行方是 DSH。 */
-const DSH_COMMANDS = Object.freeze([
-  Object.freeze({ name: '/compact', note: '桥接在上下文压缩时调用，由 DSH 执行' }),
-  Object.freeze({ name: '/permission', note: '把会话钉到执行体的某个权限条目，由 DSH 执行' }),
-]);
-
-/**
- * @param {{ list: () => Array<object> }} registry
- * @returns {{ ok: true, bridge: { builtin: object[], plugin: object[] }, dsh: object[] }}
- */
 export function buildCommandsPayload(registry) {
-  const entries = registry.list();
-  return {
-    ok: true,
-    bridge: {
-      builtin: entries.filter((entry) => entry.source === 'bridge'),
-      plugin: entries.filter((entry) => entry.source === 'plugin'),
-    },
-    dsh: [...DSH_COMMANDS],
-  };
+  const flat = registry.list();
+  const parentOf = new Map(flat.map((entry) => [entry.id, entry.parentId]));
+  const nodes = new Map(flat.map((entry) => {
+    const { parentId, ...rest } = entry;
+    return [entry.id, { ...rest, children: [] }];
+  }));
+  const groups = [];
+  for (const [id, node] of nodes) {
+    const host = nodes.get(parentOf.get(id));
+    if (host) host.children.push(node);
+    else groups.push(node);
+  }
+  const stats = { commands: 0, groups: 0, disabled: 0 };
+  for (const node of nodes.values()) {
+    if (node.type === 'group') stats.groups += 1;
+    else {
+      stats.commands += 1;
+      if (!node.effectiveEnabled) stats.disabled += 1;
+    }
+  }
+  return { ok: true, groups, stats };
 }

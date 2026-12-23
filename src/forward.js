@@ -8,7 +8,7 @@
 // - 只格式化，不访问网络；调用方负责“id 必须来自当前会话已见消息”的校验
 
 import { truncateText } from './md-to-plain.js';
-import { mediaRefFromSegment } from './media/types.mjs';
+import { forwardSegmentMedia } from './user-side/user-platform.mjs';
 
 export function sanitizeForwardId(value) {
   const s = String(value ?? '').trim();
@@ -144,22 +144,6 @@ function nodeContent(node) {
   return [];
 }
 
-function segmentMedia(seg) {
-  if (!seg || typeof seg !== 'object') return null;
-  const d = seg.data && typeof seg.data === 'object' ? seg.data : {};
-  // 节点报文来自网关的多种形状：先把别名拍成 OneBot v11 的字段名，再交给统一归一化，
-  // 免得「同一张图在节点里叫 file_id、在普通消息里叫 file」被两套代码分别理解。
-  return mediaRefFromSegment({
-    type: seg.type,
-    data: {
-      ...d,
-      file: d.file ?? d.file_id ?? d.filename,
-      url: d.url ?? d.src,
-      id: d.id ?? d.face_id,
-    },
-  });
-}
-
 function segmentNestedForwardId(seg) {
   if (!seg || typeof seg !== 'object') return null;
   if (seg.type !== 'forward' && seg.type !== 'node') return null;
@@ -167,12 +151,12 @@ function segmentNestedForwardId(seg) {
 }
 
 // 从一段消息内容（数组）中提取图片/表情与嵌套转发 id。
-function collectSegmentMeta(content) {
+function collectSegmentMeta(content, platform) {
   const media = [];
   const nestedForwardIds = [];
   if (!Array.isArray(content)) return { media, nestedForwardIds };
   for (const seg of content) {
-    const m = segmentMedia(seg);
+    const m = forwardSegmentMedia(seg, platform);
     if (m) media.push(m);
     const nested = segmentNestedForwardId(seg);
     if (nested && !nestedForwardIds.includes(nested)) nestedForwardIds.push(nested);
@@ -222,7 +206,7 @@ export function formatForwardResponse(data, options = {}) {
     used += text.length;
     if (fullText.length > budget) textTruncated = true;
     const content = nodeContent(node);
-    const meta = collectSegmentMeta(content);
+    const meta = collectSegmentMeta(content, options.platform);
     return {
       index: index + 1,
       sender: senderName(node),

@@ -50,12 +50,14 @@ test('① 行为页拿到触发面：能力与事件都声明了，四个门控�
     assert.ok(names.includes('delivery.noQuoteInPrivate'), '私聊不引用也在引用卡里');
     const sections = view.trigger.spec.filter((item) => item.type === 'section').map((item) => item.name);
     assert.deepEqual(sections, ['section.trigger', 'section.quote'], '两张卡：触发面 + 引用');
-    assert.equal(view.trigger.values['trigger.mode'], 'mention+batch', '读到的是平台档案里的值');
+    assert.equal(view.trigger.values['trigger.events.atMention'], true, '读到的是平台档案里的值');
 
     const sched = (await call(port, '/api/platforms/qq/scheduling')).json;
     assert.equal(sched.ok, true);
     assert.equal(fieldNames(sched.spec).some((name) => String(name).startsWith('trigger.')), false, '调度页没有触发面');
-    assert.equal(sched.spec.filter((item) => item.type === 'section').length, 9, '调度页九组卡片');
+    assert.equal(sched.spec.filter((item) => item.type === 'section').length, 12, '调度页十二组卡片');
+    assert.deepEqual(sched.spec.filter(item => item.collapsed).map(item => item.name),
+      ['section.spin.idle', 'section.spin.proactive', 'section.spin.dynamic']);
 
     // 行为页与调度页读的是同一份 scheduling 段：值必须一致。
     assert.equal(view.trigger.values['delivery.allowQuote'], sched.values['delivery.allowQuote']);
@@ -72,12 +74,12 @@ test('② 同一张表单存两包值：话术进 behavior 段、触发面进 sc
     const saved = await call(port, '/api/platforms/qq/behavior', {
       method: 'PUT',
       body: {
-        values: { ...view.values, slang: 'group' },
+        values: { ...view.values, commands: false },
         scheduling: { ...view.trigger.values, 'trigger.events.poke': false, 'delivery.allowQuote': false },
       },
     });
     assert.equal(saved.status, 200, `保存成功：${saved.text}`);
-    assert.equal(saved.json.values.slang, 'group');
+    assert.equal(saved.json.values.commands, false);
     assert.equal(saved.json.trigger.values['trigger.events.poke'], false, '回读就是刚存的值');
 
     const yml = fs.readFileSync(path.join(h.temp, 'profiles/platforms/qq/platform.yml'), 'utf8');
@@ -102,7 +104,7 @@ test('③ 两包里有一包不合法就整体拒绝，不留半截写入', asyn
     const before = fs.readFileSync(path.join(h.temp, 'profiles/platforms/qq/platform.yml'), 'utf8');
     const bad = await call(port, '/api/platforms/qq/behavior', {
       method: 'PUT',
-      body: { values: { ...view.values, slang: 'group' }, scheduling: { 'trigger.events.pokee': true } },
+      body: { values: { ...view.values, commands: false }, scheduling: { 'trigger.events.pokee': true } },
     });
     assert.equal(bad.status, 400, '未知调度键当场拒绝');
     assert.match(bad.json.error, /不支持字段「trigger\.events\.pokee」/);
@@ -191,5 +193,42 @@ test('④ 平台自定义字段：档案声明什么就出什么，值落在 beh
     assert.match(badValue.json.error, /只能是 简洁 \/ 详细/);
   } finally {
     server.close();
+  }
+});
+
+test('参与频率能从行为表现和调度机制分别修改，保存后热读且互不覆盖', async () => {
+  const { h, server, port } = await page();
+  try {
+    const behavior = '/api/platforms/qq/behavior';
+    const scheduling = '/api/platforms/qq/scheduling';
+    const view = (await call(port, behavior)).json;
+    assert.ok(fieldNames(view.trigger.spec).includes('trigger.backlogCount'));
+    assert.ok(fieldNames(view.trigger.spec).includes('trigger.ignoreOtherTargets'));
+    assert.equal(view.trigger.values['trigger.events.probability'], 0.05);
+    const toggles = { 'trigger.ignoreOtherTargets': false, 'trigger.events.probability': 0, 'trigger.events.backlog': true, 'trigger.backlogCount': 7 };
+    const saved = await call(port, behavior, { method: 'PUT', body: {
+      values: view.values, scheduling: { ...view.trigger.values, ...toggles },
+    } });
+    assert.equal(saved.status, 200, saved.text);
+    const sched = (await call(port, scheduling)).json;
+    const values = { 'batch.directMs': 2400, 'pacing.ambientIntervalMs': 90000,
+      'pacing.hotCooldownMs': 32000, 'budget.sendDelayCapMs': 3500, 'presence.observeMs': 120000 };
+    for (const key of Object.keys(values)) assert.ok(fieldNames(sched.spec).includes(key), key);
+    const updated = await call(port, scheduling, { method: 'PUT',
+      body: { preset: sched.preset, values: { ...sched.values, ...values } } });
+    assert.equal(updated.status, 200, updated.text);
+    const after = (await call(port, '/api/scheduling/state')).json.effective;
+    assert.equal(after.trigger.events.probability, 0);
+    assert.equal(after.trigger.ignoreOtherTargets, false);
+    assert.equal(after.backlog.enabled, true);
+    assert.equal(after.backlog.wakeAfter, 7);
+    assert.equal(after.batching.direct.quietMs, 2400);
+    assert.equal(after.pacing.ambientIntervalMs, 90000);
+    assert.equal(after.pacing.hotCooldownMs, 32000);
+    assert.equal(after.budget.sendDelayCapMs, 3500);
+    assert.equal(after.presence.observeMs, 120000);
+  } finally {
+    server.close();
+    await h.close();
   }
 });

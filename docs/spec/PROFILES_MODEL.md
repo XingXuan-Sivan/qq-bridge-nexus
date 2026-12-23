@@ -13,7 +13,7 @@
 > **源码 vs 产物**：`profiles/` 是**权威源**（人写的 yml / md / mjs），`artifacts/<agent平台>/` 是**生成或打包产物**（DSH 加载用）。
 > 产物一律由该平台的适配器生成，不手改；二者的关系见 [AGENT_PLATFORM_EVOLUTION.md](./PLATFORM_AGENT_EVOLUTION.md)。
 > 权限条目、守卫与审批闸门的运行期语义见 [PRESET_PERMISSION_MODEL.md](./PERMISSION_PRESET_MODEL.md)；
-> 许可（一次一签）与节奏闸门的定性见 [SESSION_SUBSYSTEM.md](./SESSION_SUBSYSTEM.md) §4。
+> 会话发言与节奏闸门的定性见 [SESSION_SUBSYSTEM.md](./SESSION_SUBSYSTEM.md) §4。
 
 ---
 
@@ -23,7 +23,7 @@
 
 | 轴 | 取值 | 决定什么 | 住哪 |
 | --- | --- | --- | --- |
-| **行为** `behavior` | `null`（跟随平台）或**覆盖对象**（`delivery` / `sticker` / `prompt` 的子集） | 说出去的方式（回执 / 命令 / 黑话）、用不用表情包、语感提示词怎么拼。**时间与节拍不在这**——触发面、节奏、在场、预算与延后回话都在平台 `scheduling` 段 | 会话档案 `behavior` → 平台 `platform.yml` 的 `behavior` 段 + 同级 `style.md` → 内核 `DEFAULT_BEHAVIOR`（`src/session/behavior.mjs`） |
+| **行为** `behavior` | `null`（跟随平台）或**覆盖对象**（`delivery` / `sticker` / `prompt` 的子集） | 说出去的方式（回执 / 命令）、用不用表情包、语感提示词怎么拼。**时间与节拍不在这**——触发面、节奏、在场、预算与延后回话都在平台 `scheduling` 段 | 会话档案 `behavior` → 平台 `platform.yml` 的 `behavior` 段 + 同级 `style.md` → 内核 `DEFAULT_BEHAVIOR`（`src/session/behavior.mjs`） |
 | **注入预设** `agentPreset` | `inherit` / `injected` / `agent-default` | 用桥接注入的那份 `bridge` 预设，还是跑执行体自带默认预设 | 会话档案 `agentPreset`；`inherit` 取全局 `config.json` 的 `agentPreset.default`（缺省 `injected`） |
 | **权限条目标** `permission` | 执行体权限目录里的条目名（`inherit` = 跟随全局） | 这个会话里工具能走到哪一档 | 会话档案 `permission`；`inherit` 取 `config.json` 的 `permission.default`（缺省 `workspace-write`）；**目录由执行体提供** |
 
@@ -173,7 +173,7 @@ artifacts/                        # 各 Agent 平台的产物根（目录名 = a
 
 | 组 | 管什么 | 典型字段 |
 | --- | --- | --- |
-| `delivery` | 说出去的方式 | `ack`（回执）、`commands`（斜杠命令直执）、`slang`（黑话注入范围） |
+| `delivery` | 说出去的方式 | `ack`（回执）、`commands`（斜杠命令直执） |
 | `sticker` | 表情包：总开关、提醒概率、参考条数与换批轮次 | `enabled` / `nudgeChance`（0–1，只管提醒）/ `samplePerTurn`（0–30，0 = 不给参考）/ `sampleEveryWakes`（1–30，每几轮换一批） |
 | `platform` | **平台自定义字段**（由同级 `behaviorFields:` 声明，内核只校验类型与表单） | 声明什么就是什么，如 `replyStyle` / `voiceTag` |
 
@@ -183,7 +183,7 @@ artifacts/                        # 各 Agent 平台的产物根（目录名 = a
 按「没有自定义字段」继续跑，不清空整个平台的语感配置（细节见 `docs/spec/PLATFORM_PAGES.md` §3.4b）。
 
 **时间与节拍不属于行为段**：什么消息能叫起回合（`trigger.*`）、首条延迟与冷却（`pacing.*`）、冷场试探（`spin.*`）、
-在场连续性（`presence.*`）、回合上限与延后回话（`turn.*`）、出站分条与规模（`delivery.*`）、唤醒预算与发言上限（`budget.*`）都在平台调度的
+在场连续性（`presence.*`）、回合上限与延后回话（`turn.*`）、出站分条与规模（`delivery.*`）、唤醒预算与发送节奏（`budget.*`）都在平台调度的
 `scheduling` 段（键表见 `docs/spec/PLATFORM_PAGES.md` §2，实现见 `src/scheduling/config.mjs`）。改语感只动 `behavior`，
 改节拍只动 `scheduling`，两边不重叠。
 延后回话现在是 `scheduling.turn.deferred`：默认 `enabled: true` / `minQuietMs: 0` / `maxQuietMs: 600000`；QQ 平台把它收紧成 60000 / 600000。
@@ -193,7 +193,7 @@ artifacts/                        # 各 Agent 平台的产物根（目录名 = a
 改完下一轮生效，不需要重启。文件里的 `<!-- section: … -->` 标记在读取时剥掉。
 
 两份正文分工固定：`mechanics.md` 讲「这是什么平台」（场景、认人、内容形态、平台限制），`style.md` 讲
-「用这个平台时怎么说话」（语感与策略）。注入时是两块独立的提示词（`core-mechanics` / `core-style`），互不覆盖。
+「用这个平台时怎么说话」（语感与策略）。注入时是两块独立的提示词（`mechanics` / `style`），互不覆盖。
 
 `behavior` 段与 `style.md` 在控制台「平台详情 › 行为与提示词」一处编辑
 （`GET/PUT /api/platforms/:id/behavior`），`writePlatformBehavior` 会同时写 `platform.yml` 的 `behavior`
@@ -246,7 +246,7 @@ configSchema: {}              # 扁平字段表，控制台画表单、注册表
 - 占位符：字符串值恰好等于 `${...}` 时整体替换（保留类型）；出现在句子中间时做文本插值。
   可用 `${compaction.thresholdChars}` / `${compaction.headChars}` / `${compaction.tailChars}` / `${persona}`。
 - `persona.header` 里**不得**出现「群聊 / 运维」「只读 / 完全访问」这类按会话变化的事实——那些由唤醒提示词的
-  `core-safety` 块在运行期按会话现值生成（`src/runtime/safety-prompt.mjs`）。
+  `safety` 块在运行期按会话现值生成（`src/runtime/safety-prompt.mjs`）。
 - 行里的 `persona` 与 `qq-tool-restrict` 不允许缺失，行 id 必须唯一，插件说明符必须是裸包名
   （`qq-agent-presets/qq-tool-restrict.mjs`；`./x.mjs` 会被按 profile 目录解析而装不上）。
 - ACP 侧没有这份文件：它不注入预设，`listPresets()` 动态读对端清单。
@@ -291,7 +291,7 @@ configSchema: {}              # 扁平字段表，控制台画表单、注册表
 | 会话档案 | `src/session/directory.mjs`：`SESSION_DIR_VERSION` / `keyPath` / `createProfile` / `normalizeProfile` / `applyPatch` / `loadSessionDirectory` |
 | 运行态 | `src/session/store.mjs`：`loadSessionState` / `saveSessionState`（`state/session-runtime.json`，含每会话 `pace`） |
 | 节奏闸门 | `src/session/pace.mjs`：`paceVerdict` / `noteSpoken` / `noteSkipped` / `paceStateOf` |
-| 许可 | `src/session/admission.mjs`：`openTurn` / `checkSend` / `currentGrant` / `releaseTurn` / `bumpGeneration` |
+| 发言 | `src/session/admission.mjs` 中的 `speakingAccess` 和 `bumpGeneration` |
 | 执行指纹 | `src/session/policy.mjs`：`createSessionPolicy` / `policyOf` |
 | 权限条目 | `src/session/permission.mjs`：`INHERIT_PERMISSION` / `normalizePermissionConfig` / `normalizeSessionPermission` / `resolvePermission` / `pickPermission` / `pickPanicPermission` / `permissionText` |
 | 平台机制说明 | `src/user-side/prompt.mjs`：`readPlatformPrompt` / `writePlatformPrompt` / `restorePlatformPrompt` / `parsePlatformPrompt` / `promptSectionText` / `deliveredMechanicsText` / `PROMPT_SECTIONS` / `DELIVERED_PROMPT_SECTIONS` |
@@ -378,7 +378,6 @@ ACP 的声明面同形，`capabilities` 是 `['session', 'permission', 'models',
 | `config.json` 的 `behavior.default` | 已删除：没有全局默认行为，回落链的终点是内核 `DEFAULT_BEHAVIOR` |
 | `config.json` 的 `runtime.plans[]` | 已删除：三条轴直接记在会话档案里，不再有方案层 |
 | `config.json` 的 `tools`（38 键） | 平台声明 `profiles/platforms/<id>/platform.yml` 的 `actions` 段（`defaultOff` 里的能力位默认关闭） |
-| `config.json` 的 `role.maxInjectChars` / `limits.personaInjectChars` | `config.promptBlocks['core-persona'].maxChars`（注入块页） |
 | `state/social-v2.json` | `state/session-runtime.json`（会话运行态，含 `pace` 段） |
 | `profiles/plans/*.yml`（运行方案整层） | 已删除：行为进会话档案的 `behavior`，预设进 `agentPreset`，权限进 `permission` |
 
@@ -390,10 +389,14 @@ ACP 的声明面同形，`capabilities` 是 `['session', 'permission', 'models',
 
 ## 六、相关文档
 
-- [SESSION_SUBSYSTEM.md](./SESSION_SUBSYSTEM.md)：会话标识、准入（范围 / 许可 / 节奏）、行为解析与执行指纹
+- [SESSION_SUBSYSTEM.md](./SESSION_SUBSYSTEM.md)：会话标识、准入（范围 / 发言 / 节奏）、行为解析与执行指纹
 - [PRESET_PERMISSION_MODEL.md](./PERMISSION_PRESET_MODEL.md)：单预设产物、三条轴、权限条目透传、守卫与闸门
 - [MESSAGE_PACING.md](./MESSAGE_PACING.md)：唤醒时机、合批窗口、双桶预算、回合收尾与三条运维命令
 - [AGENT_PLATFORM_EVOLUTION.md](./PLATFORM_AGENT_EVOLUTION.md)：Agent 平台适配层的目录分工与渲染层不变式
 - [FOLDER_MAP.md](./FOLDER_MAP.md)：目录地图
 - [INJECTION_PROFILE_CONFIG.md](../design/PROFILE_INJECTION_CONFIG.md)：注入块与提示词拼接
 - [archive/models/GLOBAL_CONFIG.md](../archive/models/GLOBAL_CONFIG.md)：三层配置与 `config.json` 键表（历史对照）
+
+## 会话规则配置
+
+平台提供机制与语感原文，核心按[节点契约](PROMPT_STRUCTURE.md)选择投递位置。全局 `prompt` 统一管理消息体量告警、自动折叠、刷新次数、人格上限与节点开关。每个会话重新核实执行体能力。会话单独覆盖的行为原文与平台默认不一致时通过消息提供。调度概率、名单及冷却仍归调度和会话策略管理。

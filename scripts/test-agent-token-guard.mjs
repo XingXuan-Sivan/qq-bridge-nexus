@@ -1,6 +1,6 @@
 // 会话令牌抄错的识别与恢复。全部离线、假数据（夹具里的假号 123 / 456）。
 //   ① 模块：不同位数、近似令牌只认唯一命中、提示不含正确令牌、连错计数与换新、提醒标记；
-//   ② 端到端：抄错一位 → 明确提示且照样拒绝；下一次唤醒最前面有令牌提醒，送达后清掉；
+//   ② 端到端：抄错一位 → 明确提示且照样拒绝；下一次唤醒最前面有上次令牌不匹配，送达后清掉；
 //      连错 3 次自动换新令牌（旧的立即失效、DSH 会话与记忆不动）；用对了计数清零；
 //   ③ 控制台换令牌只给控制台用；被拦的回复只在本来会转发时才往会话里发拦截通知。
 import test from 'node:test';
@@ -26,10 +26,10 @@ test('① 模块', () => {
   const twins = [{ key: 'x', token: 'a'.repeat(48) }, { key: 'y', token: 'a'.repeat(47) + 'b' }];
   assert.equal(findNearToken('a'.repeat(46) + 'cc', twins), null, '两个都接近时不猜');
   const err = nearTokenError(1);
-  assert.match(err, /抄错了.*1 位/);
+  assert.match(err, /令牌与当前会话不匹配/);
   assert.ok(!/[0-9a-f]{20,}/.test(err), '提示里没有令牌');
-  assert.match(tokenNoticeBlock({ rotated: true }), /全新的/);
-  assert.match(tokenNoticeBlock(), /抄错了一位/);
+  assert.match(tokenNoticeBlock({ rotated: true }), /会话令牌已更换/);
+  assert.match(tokenNoticeBlock(), /上次令牌不匹配/);
 
   let t = 0;
   const tr = createTokenMissTracker({ rotateAfter: 3, windowMs: 1000, now: () => t });
@@ -75,14 +75,14 @@ test('② 端到端：抄错提示、下次唤醒提醒、连错换新、用对�
     const wrong = flip(real);
     const r1 = await call(port, q, { headers: { 'x-agent-call': '1', 'x-agent-token': wrong } });
     assert.equal(r1.status, 403, '抄错的照样拒绝');
-    assert.match(r1.json.error, /抄错了（和本会话的令牌有 1 位不一样）/);
+    assert.match(r1.json.error, /令牌与当前会话不匹配/);
     assert.ok(!r1.body.includes(real), '回复里没有正确令牌');
 
     const prompt = h.buildWakePromptV2(GROUP, 'atMention');
-    assert.match(prompt, /^<bridge-context>\n<notice>\n令牌提醒：/, '下一次唤醒最前面有提醒');
+    assert.match(prompt, /^<bridge-context>\n<notice>\n上次令牌不匹配/, '下一次唤醒最前面有提醒');
     await h.deliverPrompt(GROUP, '', { wakeReason: 'atMention' });
-    assert.match(promptText(h.calls.prompts.filter((p) => p.sessionId === sid).at(-1)), /令牌提醒/);
-    assert.ok(!h.buildWakePromptV2(GROUP, 'atMention').includes('令牌提醒'), '送达后清掉');
+    assert.match(promptText(h.calls.prompts.filter((p) => p.sessionId === sid).at(-1)), /上次令牌不匹配/);
+    assert.ok(!h.buildWakePromptV2(GROUP, 'atMention').includes('上次令牌不匹配'), '送达后清掉');
 
     await call(port, q, { headers: { 'x-agent-call': '1', 'x-agent-token': wrong } });
     assert.equal(st.agentToken, real, '第 2 次还不换');
@@ -90,7 +90,7 @@ test('② 端到端：抄错提示、下次唤醒提醒、连错换新、用对�
     assert.equal(r3.status, 403);
     assert.notEqual(st.agentToken, real, `连错 ${ROTATE_AFTER} 次换新令牌`);
     assert.equal(sessionIdOf(h.state.sessions[GROUP]), sid, 'DSH 会话不动');
-    assert.match(h.buildWakePromptV2(GROUP, 'atMention'), /^<bridge-context>\n<notice>\n令牌提醒：[^\n]*全新的/);
+    assert.match(h.buildWakePromptV2(GROUP, 'atMention'), /^<bridge-context>\n<notice>\n会话令牌已更换/);
     const old = await call(port, q, { headers: { 'x-agent-call': '1', 'x-agent-token': real } });
     assert.equal(old.status, 403, '旧令牌立即失效');
     const ok = await call(port, q, { headers: { 'x-agent-call': '1', 'x-agent-token': st.agentToken } });
@@ -113,14 +113,14 @@ test('③ 控制台换令牌只给控制台；二代里不往群里发拦截通�
     const missing = await call(port, '/api/socialV2/rotate-token', { method: 'POST', body: { key: 'qq:group:999' } });
     assert.equal(missing.status, 404);
   });
-  const src = fs.readFileSync(new URL('../src/bridge.js', import.meta.url), 'utf8');
+  const src = fs.readFileSync(new URL('../src/bridge-runtime.js', import.meta.url), 'utf8');
   // 旧「二代仿真（reserved2）一律不发拦截通知」随模式概念删除：单管道之后没有
   // reserved2 / chat 分支。新口径是「只有本来会转发出去的文本才在会话里提示，
-  // 内部输出只记日志」，转发与否由平台调度的 delivery.mode 决定
+  // 本地回应不发到聊天」，转发与否由平台调度的 delivery.mode 决定
   // （见 src/bridge.js 回合结束的自动转发分支）。
   assert.match(
     src,
-    /if \(cfg\.security\?\.interceptNotify !== false && deliveryModeV2\(\) === 'forward'\) \{\s*\n\s*await sendToQQ\(key, '⚠️ 本条回复因疑似包含敏感信息/,
+    /if \(cfg\.security\?\.interceptNotify !== false && deliveryModeV2\(key\) === 'forward'\) \{\s*\n\s*await sendToQQ\(key, '⚠️ 本条回复因疑似包含敏感信息/,
     '被拦的最终回复只在本来会转发时才提示',
   );
   assert.match(

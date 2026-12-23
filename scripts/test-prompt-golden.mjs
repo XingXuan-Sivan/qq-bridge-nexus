@@ -1,11 +1,4 @@
-// 唤醒提示词的逐字节回归。
-//
-// 散落在 buildWakePromptV2Core 里的硬编码段落由注入块系统拼接，搬迁只允许
-// 改变「谁来拼」，不允许改变「拼出什么」：同一份夹具、同一个原因，重构前后的
-// 文本必须完全一致（时间、令牌这类易变片段先规范化）。
-//
-// 夹具 scripts/fixtures/wake-prompt-golden.json 是重构前用 `--capture` 生成的；
-// 之后任何段落顺序、分隔符、措辞的意外变化都会让这里失败。
+// 对同一组会话与原因逐字节核对提示词。仅规范化时间与令牌，保留段落顺序和分隔符。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -16,7 +9,7 @@ import { bridgeHarness } from './audit-bridge-harness.mjs';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const FIXTURE = path.join(HERE, 'fixtures', 'wake-prompt-golden.json');
 const CAPTURE = process.argv.includes('--capture');
-const KEY = 'qq:group:1047096216';
+const KEY = 'qq:group:1000000007';
 
 // 覆盖 buildWakePromptV2Core 的每一个 reason 分支，外加默认尾巴。
 const REASONS = [
@@ -57,9 +50,8 @@ function normalize(text) {
 const VARIANTS = {
   default: {},
   // 关块：验证块被关掉时不会留下空行或残留分隔符。
-  'blocks-off': { promptBlocks: { 'core-memory': { enabled: false }, 'core-stickers': { enabled: false } } },
+  'blocks-off': { prompt: { nodes: { 'resources.stickers': { enabled: false }, 'situation.sticker-nudge': { enabled: false }, 'resources.skills': { enabled: false } } } },
   // 块级上限：验证截断只影响该块。
-  'blocks-clipped': { promptBlocks: { 'core-memory': { maxChars: 120 } } },
   // 黑话关闭：验证 withSlangContext 摘除后前导段仍一致。
   'slang-off': { slang: { enabled: false } }
 };
@@ -68,12 +60,12 @@ async function captureVariant(config) {
   const bridge = await bridgeHarness({
     // 基线取的是「没配平台默认行为」的会话：行为档案不挂，行为提示词段不进唤醒提示。
     // 夹具默认给平台配了默认行为，这里显式清空，保持与基线同一个输入。
+    // 基线使用二代默认的触发面，避免本机在控制台打开积压补看后改变输入。
+    schedulingPreset: 'social-v2',
     config: { socialV2: { enabled: true }, snowluma: { defaultBehavior: '' }, ...config },
     savedState: { sessions: {}, socialV2: { conversations: {} } }
   });
   try {
-    bridge.localMemory.add({ key: KEY, category: 'topic', content: '周末去哪玩' });
-    bridge.localMemory.add({ key: KEY, category: 'impression', content: '', extra: { target: '小明', traits: ['爱迟到'] } });
     const out = {};
     for (const reason of REASONS) out[reason] = normalize(bridge.buildWakePromptV2(KEY, reason));
     return out;

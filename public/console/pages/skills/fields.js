@@ -16,16 +16,14 @@ export const SKILLS_FIELDS = {
       {
         type: 'section',
         label: '从仓库安装',
-        hint: '支持 owner/repo、https://github.com/owner/repo、…/tree/<分支>/<子目录>，以及 Gitee 仓库；按生态约定找根目录、skills/、dist/skills/ 下的 SKILL.md。',
+        hint: '仓库地址：支持 owner/repo、https://github.com/owner/repo、…/tree/<分支>/<子目录>，以及 Gitee 仓库；按生态约定找根目录、skills/、dist/skills/ 下的 SKILL.md。',
         card: true,
       },
       {
         name: 'skillInstallSource',
         type: 'text',
         span: 2,
-        label: '仓库地址',
         placeholder: '例如 vercel-labs/skills 或 https://github.com/owner/repo/tree/main/skills/foo',
-        hint: '只读公开仓库；安装后会在列表里显示 owner/repo@短 sha，方便检查更新。',
       },
     ],
   },

@@ -73,28 +73,14 @@ export function describeAddress(address) {
  * @param {number} [deps.now]
  * @returns {Promise<object>} 地址对象
  */
-export async function resolveAddress(mediaRef, { registry, store, exists, now = Date.now() } = {}) {
+export async function resolveAddress(mediaRef, { registry, store, exists, now = Date.now(), signal } = {}) {
   if (!mediaRef || typeof mediaRef !== 'object') return noAddress('这条媒体没有元数据');
 
-  // ① 已有工件：内容寻址且我们自己管生命周期，最稳。
-  if (store?.refGet) {
-    try {
-      const id = await store.refGet(refKeyOf(mediaRef));
-      if (id) {
-        const hit = await store.get(id);
-        const address = hit ? artifactAddress({ id, path: hit.path, meta: hit.meta }) : null;
-        if (address) return address;
-      }
-    } catch {
-      // 引用索引坏了不影响后面两条路径。
-    }
-  }
-
-  // ② 平台定位：本地已有文件就不下载、不复制。
-  const locator = registry?.locatorFor?.(mediaRef.kind) ?? null;
+  // 由来源对应的定位器校验本地路径。
+  const locator = registry?.locatorFor?.(mediaRef.kind, mediaRef.scope?.platform ?? mediaRef.origin) ?? null;
   if (locator) {
     try {
-      const found = await locator.locate(mediaRef);
+      const found = await locator.locate(mediaRef, { signal });
       const filePath = typeof found === 'string' ? found : found?.path;
       if (filePath && (typeof exists !== 'function' || (await exists(filePath)))) {
         return localAddress(filePath, { via: locator.id });
@@ -109,8 +95,20 @@ export async function resolveAddress(mediaRef, { registry, store, exists, now = 
   if (url && REMOTE_SCHEMES.has(schemeOf(url))) {
     const expiresAt = Number(mediaRef.expiresAt) || 0;
     if (!expiresAt || expiresAt > now) return remoteAddress(url, expiresAt);
-    return noAddress('链接已过期');
   }
+  if (store?.refGet) {
+    try {
+      const id = await store.refGet(refKeyOf(mediaRef));
+      if (id) {
+        const hit = await store.get(id);
+        const address = hit ? artifactAddress({ id, path: hit.path, meta: hit.meta }) : null;
+        if (address) return address;
+      }
+    } catch {
+      // 引用索引坏了不影响后面两条路径。
+    }
+  }
+  if (url && mediaRef.expiresAt <= now) return noAddress('链接已过期');
 
   // ④ 引用里有 path/file 但没有 locator（或 locator 说文件不在）：直接说明。
   const hintPath = String(mediaRef?.ref?.path || mediaRef?.ref?.file || '').trim();

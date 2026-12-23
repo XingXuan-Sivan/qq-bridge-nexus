@@ -1,7 +1,7 @@
 // 身份与状态通知里「给模型看的一句话」集中在这里。
 //
 // 这些文案会进唤醒提示词，或成为工具参数的说明；调用方只传值，不再各自拼字符串。
-// 工具短语（例如查黑话的那个动作）由调用方作为变量传入：本目录属于机制文本，
+// 工具短语（例如查表情的那个动作）由调用方作为变量传入：本目录属于机制文本，
 // 闸门不允许出现工具参数语法，也不该教模型怎么调工具。
 //
 // 变量名必须小写开头（fill 的匹配规则）；缺值会直接抛错，不落成空白。
@@ -11,55 +11,33 @@ import { fill } from './format.mjs';
 /** 工具 schema 里 token 参数的说明。 */
 export const TOKEN_FIELD_HINT = '会话令牌（见唤醒提示里的令牌行）';
 
-/** 令牌抄错时返回给 AI 的拒绝理由（不含正确令牌）。 */
-export function nearTokenErrorText(dist) {
-  return fill(
-    'identity.nearTokenError',
-    '未授权：会话令牌抄错了（和本会话的令牌有 {{dist}} 位不一样）。请从最新一条唤醒提示里会话令牌那一行逐字复制，不要沿用之前对话里写过的令牌。',
-    { dist },
-  );
+export function nearTokenErrorText() {
+  return '未授权，令牌与当前会话不匹配。请核对最新会话令牌。';
 }
 
-/** 下一次唤醒最前面的提醒：桥接刚给这个会话换过新令牌。 */
 export function tokenNoticeRotatedText() {
-  return fill(
-    'identity.tokenNoticeRotated',
-    '令牌提醒：你之前调用工具时用的会话令牌抄错了，工具调用一直被拒绝；桥接已经给你换了一个**全新的**令牌，就在本条提示的会话令牌那一行里。以后只从最新一条唤醒提示里逐字复制，不要再用之前写过的任何令牌。',
-  );
+  return '会话令牌已更换，请原样使用本轮令牌。';
 }
 
-/** 下一次唤醒最前面的提醒：上次抄错一位，令牌没换。 */
 export function tokenNoticeRepeatText() {
-  return fill(
-    'identity.tokenNoticeRepeat',
-    '令牌提醒：你上次调用工具时用的会话令牌抄错了一位，所以被拒绝。正确的令牌就在本条提示的会话令牌那一行里，请逐字复制这一条，不要沿用之前对话里写过的令牌。',
-  );
+  return '上次令牌不匹配，请原样使用本轮会话令牌。';
 }
 
-/** 角色卡被清除后写在唤醒提示最前面的块。 */
-export function roleRefreshClearedText() {
-  return fill(
-    'identity.roleRefreshCleared',
-    '角色卡已更新：管理员清除了当前角色，从现在起不再扮演之前读到的角色卡，只按仿真提示词行动；群规则和你的记忆不变。不要在聊天里提起这件事。',
-  );
+export function roleReminderText(name) {
+  return fill('identity.role', '【当前角色】{{name}}\n按角色卡的设定说话，不要复述这份卡。', { name });
 }
 
-/** 角色卡更新后写在唤醒提示最前面的说明；卡片正文由调用方接在后面。 */
-export function roleRefreshUpdatedText(label, tool) {
-  return fill(
-    'identity.roleRefreshUpdated',
-    '角色卡已更新：管理员更新了你的角色卡{{label}}。下面是新的完整角色卡：从现在起说话以它为准，之前读到的旧版角色卡作废；群规则和你的记忆不变，本次不用再调用 {{tool}} 读卡。不要在聊天里提起换卡这件事。',
-    { label, tool },
-  );
+export function noRoleText(restored) {
+  return restored ? '当前未设置角色。' : '当前未设置角色，不再使用此前的角色设定。';
 }
 
-/** 唤醒提示最前面的补收说明。 */
-export function backfillNoticeText({ gap, count, earliest }) {
-  return fill(
-    'identity.backfill',
-    '补收：桥接和 QQ 断开过{{gap}}，未读里带 backfill 标记的 {{count}} 条是那段时间错过、刚补收回来的（最早的{{earliest}}前）。看 time 判断它们过去多久了；回复时可以自然地说一句刚看到，不要假装是刚发的。',
-    { gap, count, earliest },
-  );
+export function backfillNoticeText({ count, directSeq, resumed }) {
+  const origin = resumed ? '连接已恢复，断线前有消息尚未交给你。'
+    : fill('identity.backfill', '断线期间补收了 {{count}} 条消息，标记为 backfill，原始时间见 time。', { count });
+  const task = Number.isSafeInteger(directSeq)
+    ? `第 ${directSeq} 条（seq）有人直接找你。请结合后续消息自然接着回应，已经答过、撤回或明确取消的不用再答。`
+    : '看看有没有还没聊完的话题，合适就接着聊。别人之间的对话不用插话。';
+  return origin + task;
 }
 
 /** 定时任务注入唤醒提示词末尾的块；lines 是逐条任务说明。 */
@@ -86,13 +64,4 @@ export function scheduledDirectText({ task, name, when, instruction }) {
 /** 管理通道帮助的第一行标题。 */
 export function adminHelpTitle() {
   return fill('identity.adminHelpTitle', '管理通道命令（由桥接直接执行，不经过 AI）');
-}
-
-/** 注入给聊天 agent 的群聊黑话表；lines 是逐条词条说明。 */
-export function slangTableText(lines) {
-  return fill(
-    'identity.slangTable',
-    '群聊黑话表：群里已确认/常用的网络用语和梗（按出现次数排序，知道即可，不要刻意堆砌）：\n{{lines}}',
-    { lines },
-  );
 }

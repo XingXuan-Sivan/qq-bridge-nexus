@@ -23,10 +23,12 @@ const tests = [
   'test-dsh-inbox-projection.mjs',
   'test-md-to-plain.mjs', 'test-onebot-send-call.mjs', 'test-slang-learn.mjs', 'test-mux-reconnect.mjs',
   'test-inbox-snapshot.mjs', 'test-outbox-say.mjs', 'test-token-economy.mjs', 'test-model-view.mjs', 'test-identity.mjs',
+  // 在场窗口（替掉回合内等待）：申请/取消、收尾闸门只拦一次、续窗上限、令牌门。
+  'test-presence.mjs',
   // 出站分链（会话链保序 + 平台链限速 + 失败回灌）与回合契约（deferred 钳制）。
-  'test-outbox.mjs', 'test-turn-contract.mjs',
+  'test-outbox.mjs', 'test-delivery-journal.mjs', 'test-turn-contract.mjs',
   'test-role-card.mjs',
-  // 体检修复回归：无令牌智能体调用面、send-burst 失败回滚、唤醒限频重试、
+  // 体检修复回归：无令牌智能体调用面、发送失败记账、唤醒限频重试、
   // 定时器类暂存唤醒补发、collector 生命周期、owner 覆盖语义、预设名校验、
   // wake triggers 白名单、memory-update 边界、wait 租约归一化、md/黑话/表情/账本；
   // 本轮新增：/api/send/* 失败路径的作用域错误（R15）、reserved2 落库丢表情识别字段（R16）。
@@ -37,8 +39,8 @@ const tests = [
   // 会话调度状态机（src/scheduling/scheduler.mjs）：七态迁移、合批窗口、引导与注入、
   // 预算拒绝、单定时器不变式。
   'test-scheduling-engine.mjs',
-  // 段内入站（B）与单回合硬顶（A2）的桥接侧回归：段内普通群消息直接交给调度器，
-  // 不再攒到 backlog.wakeAfter；turn.maxMs 读平台调度段，改设置下次开账就生效。
+  // 段内入站与回合生命周期的桥接侧回归：段内普通群消息直接交给调度器，
+  // 不再攒到 backlog.wakeAfter；重连按回合编号核对结束事件。
   'test-segment-inbound.mjs',
   // 图片/表情链路（动图/表情包字段、CDN 优先与 emoji_id 兜底）+ 联网搜索
   // （DSH 同一路 DeepSeek 搜索、Bing RSS 兜底、凭据优先级与端点安全；
@@ -46,6 +48,8 @@ const tests = [
   'test-media-search.mjs',
   // 媒体载体与物化（MediaRef 归一、注册表策略、缓存与限额）+ 配置端点与缓存清理
   'test-media-registry.mjs',
+  'test-media-processors.mjs',
+  'test-media-av-runtime.mjs',
   'test-media-materialize.mjs',
   'test-media-config.mjs',
   'test-media-artifact.mjs',
@@ -69,14 +73,15 @@ const tests = [
   'test-token-usage.mjs', 'test-hardening.mjs',
   // 价目表本机覆盖层（state/pricing/<agent>.yml）：只存差异、整段替换、新增模型必须能算钱
   'test-pricing.mjs',
-  // 语音发送（纯函数 + 端点存在性；真发语音只在 --live 或 CLI 里做）
-  'test-voice.mjs',
+  // 原件读取、处理、插件注册与生成。
+  'test-media-original.mjs',
+  'test-media-video.mjs',
+  'test-media-operations.mjs',
   // 音量：参数校验 + 真的调用 ffmpeg 调音量 + 自算 RMS 验证增益
   'test-voice-volume.mjs',
-  // 边界：并发/异常输入/上传限额/越权（纯函数段 + 可选的 live 段）
+  // 音频库边界、格式和本地试听。
   'test-voice-edge.mjs',
-  // 语音图形界面（参数解析/鉴权/路径穿越/文件名净化；live 段需普通终端）
-  'test-voice-gui.mjs',
+  'test-media-preview.mjs',
   // 控制台静态契约（跑不了 Playwright 的环境下的替代回归）
   'test-console-static.mjs',
   'test-console-page-css.mjs',
@@ -87,7 +92,6 @@ const tests = [
   // HTTP 边界（docs/spec/HTTP_BOUNDARY.md）：静态资源穿越/符号链接/扩展名白名单，未启用与未知端点 404
   'test-http-boundary.mjs',
   // 语音系统整体结构检查（入口/依赖/端点/开关/文档一致性）
-  'test-voice-system.mjs',
   // SnowLuma 账号/token 自发现（换 QQ 账号后 token 会变，写死的工具会 401）
   'test-snowluma-conn.mjs',
   // 启动器与编码（乱码根因：.cmd 里的非 ASCII 会被 cmd 按 ANSI 解码）
@@ -106,10 +110,8 @@ const tests = [
   'test-snowluma-upstream-health.mjs',
   // ── v0.3.0 新功能（全部离线，假数据）────────────────────────────────────────
   // 人际连续性：QQ 号认人、改名、入群分类/去重、首次部署对账、可见范围过滤、跨群协作、存储可靠性。
-  'test-continuity.mjs',
   // 接线：真实 bridge.js + 假 DSH/OneBot —— /perm 与 /panic、非 owner 无法提权、
   // 对端权限档钉住与 fail-closed、审批编号绑定参数、入群唤醒、AI 工具的会话边界。
-  'test-integration-v030.mjs',
   // 审批总线状态机与「看得见也管得动」的控制台决定通道（问题 3、4）。
   'test-approval-bus.mjs', 'test-console-approvals.mjs',
   // 审批回复解析（裸词 / 多编号 / all）与通知文案、终态记录、平台动作失败要退回挂起。
@@ -120,11 +122,19 @@ const tests = [
   // 插件内核（v1.2.0）：清单/配置坏输入只降级、钩子超时隔离、人格 provider 注册表、关闭流程。
   // 插件内核与配置 schema：清单校验、默认值/边界、无 schema 兼容。
   'test-plugin-kernel.mjs',
+  'test-soulkit-embedded.mjs',
+  'test-soulkit-prompt-journey.mjs',
+  'test-soulkit-recovery.mjs',
   'test-plugin-config-schema.mjs',
-  // 人格三层解析：会话覆盖 → provider → 全局本地卡，off 硬覆盖，缺卡时继续往下落。
+  // 内置插件（soulkit-memory / slang）从 builtin-plugins 真实装载：能力注册、写一条、渲染一次、读回来。
+  'test-builtin-plugins.mjs',
+  // 普通人格选择与会话隔离。
   'test-persona-resolve.mjs',
-  // soulkit 人格适配器：协议三态、标题行剥离、ETag、坏响应抛错。
-  'test-soulkit-persona.mjs',
+  // 普通人格引用、修订与并发冲突。
+  'test-persona-catalog.mjs',
+  // 取数阶段的触发消息：消息驱动的唤醒把入站投影交给 prepare，时钟唤醒给 null，
+  // 一次唤醒只消费一条；取数期间会话退役时取消信号立即生效（真内核端到端一遍）。
+  'test-prompt-trigger.mjs',
   // 命令注册表（P3a）：最长匹配、别名、元数据回退、权限/scope、冲突保留先注册者。
   'test-command-registry.mjs',
   // 命令闸门（权限唯一入口）：命中按 actor.role 判权、未命中的 / 文本当聊天、特权斜杠与
@@ -138,14 +148,13 @@ const tests = [
   'test-session-proactive.mjs',
   // 行为链路：三组字段的 schema 与扁平值契约（get→flat→patch→apply 往返、未知键报错）。
   'test-behavior.mjs',
-  // 发言许可：回合签发、出站校验、拒绝码、owner 私聊豁免、静默窗口与代次失效。
+  // 会话准入、回复依据和唤醒判定。
   'test-admission.mjs',
   // 节奏：冷却、选择性沉默、冷场冒泡与试探去重、拟人等待（全读调度段，等待只在区间内取一次）。
   'test-pace.mjs',
-  // 回合内等待：wait 会被新事件叫醒、到点自己收尾、不串会话。
-  'test-inbox-wait.mjs',
   // 新平台开箱即用：只有基本信息的档案也能推出 preset 与开口方式，调度键写错不崩。
   'test-platform-minimal.mjs',
+  'test-platform-events.mjs',
   // 平台详情两页：触发面（存在 scheduling 段）挂在行为页、按能力/事件门控；两包值一起校验一起写。
   'test-platform-pages.mjs',
   // v1 校准：老形态的数值与形状（15–30 分钟一段、10–30 秒回看、15% 跳过、forward 直发）。
@@ -186,7 +195,7 @@ const tests = [
   // （4 种配置 × 13 个唤醒原因），防止「谁来拼」的改动顺手改了「拼出什么」。
   'test-prompt-golden.mjs',
   // 注册表 v2 语义（P2）：槽位顺序、reason 前缀匹配、profiles 筛选、单块上限、两条渲染路径的总量语义、插件块豁免默认上限。
-  'test-prompt-registry.mjs',
+  // 旧注册表测试随 prompt-blocks.mjs 一并删除；新节点注册表由 test-prompt-tree.mjs 覆盖。
   // 删除台账：§9 清单里的旧符号、旧文件名、旧注入块 id 不许再出现在代码树里。
   'test-deleted-symbols.mjs',
   // 迁移脚本：旧状态文件清成新结构、幂等、--dry-run 不写盘、平台声明格式稳定。
@@ -197,8 +206,6 @@ const tests = [
   'test-turn-log.mjs',
   // 入站事件流：seq 单调、游标、按天切文件、超限折叠成 digest、重启不回退。
   'test-inbox.mjs',
-  // 唤醒调度内核：决策顺序、合批窗口、预算降级、影子对账判据。
-  'test-dispatcher.mjs',
   // 热度：窗口计数与去重、三档判定、策略覆盖（热时更短、direct 不动）。
   'test-heat.mjs',
   // 配置归一（P3）：定时任务/定时静默/插件配置的设置存 config，状态文件只留运行态，旧文件首读迁移。
@@ -208,7 +215,7 @@ const tests = [
   // 直通运行期（P5）：预设轴三态、前缀话术通道、权限代改的回读与漂移、会话详情两个端点。
   'test-passthrough-plan.mjs',
   // 动作注册表：组顺序、能力位状态、提示词三档投影与工具投影都从同一份声明派生。
-  'test-actions-registry.mjs',
+  'test-actions-registry.mjs', 'test-plugin-actions.mjs',
   'test-permission.mjs',
   // 工作区清单的 HTTP 面：增删改、默认项、会话绑定与 409/403。
   'test-workspace-api.mjs',
@@ -229,7 +236,15 @@ const tests = [
   // 扩展 Hub：preset 过滤 MCP/技能、工具 deny、技能正文读取。
   'test-extension-hub.mjs',
   // 插件安装/卸载（P2b）：目录与 zip、清单失败回滚、路径穿越与超限拒绝、卸载进 _trash。
-  'test-plugin-install.mjs',
+  // 插件市场（PLUGIN_MARKET.md §2/§4/§5）：索引解析的丢弃粒度、四种安装写法归一、
+  // 缓存命中与 stale 回退、市场安装的来源校验、只有市场来源才可检查更新。
+  'test-plugin-market.mjs',
+  // 索引生成（PLUGIN_MARKET.md §3）：id 与清单一致、拿不到 zip 整条跳过、给了 zip 不打 Release。
+  'test-market-index.mjs',
+  // 系统更新：只做安全快进，脏工作区/本地提交/远端不可达都拒绝（假 git，不碰真仓库）。
+  'test-system-update.mjs',
+  // 系统新版本：GitHub 最新 Release 的仓库解析、版本判定与 TTL 缓存（假 fetch，不打网络）。
+  'test-release-feed.mjs',
   // preset 源与 bundle patch 不漂移（v0.3.0 起多了 readonly，一并钉住）。
   'test-agent-preset-patches.mjs',
   // v0.4.0 控制中心：目录识别、数据迁移、鉴权、子进程管理、固定命令集与 L6（只由用户点击启停 SnowLuma）。
@@ -237,6 +252,8 @@ const tests = [
   // v0.4.1 部署反馈：握手只发 error 的自愈 + 连接看门狗；DSH 回合错误可定位且不外泄；DSH 端口自动识别。
   'test-snowluma-reconnect.mjs',
   'test-agent-errors.mjs',
+  'test-log-store.mjs',
+  'test-conversations.mjs',
   'test-dsh-endpoint.mjs',
   // v0.4.2 管理员私聊托付群会话（方案 C）：只有 owner 私聊能托付白名单群，交给群会话自己发言，会话隔离不变。
   'test-owner-relay.mjs',
@@ -244,9 +261,8 @@ const tests = [
   // 接入桥接的备份/还原；viaPlatform 时自愈不得绕过平台；顶部大标签切换不发请求。
   'test-platform.mjs',
   // 表情单张大小上限 behavior.sticker.maxBytes（默认 10MB）：收藏/发送用它；媒体管线用 media.defaults.budget.maxBytes（默认 8MB）。
-  // 管理员私聊跨会话只读 + 会话长期规则（默认关闭）：只有 owner 私聊能用、只读不改已读、规则由桥接写入并注入目标会话唤醒。
-  'test-conversation-rules.mjs',
-  'test-slang-tabs.mjs',
+  // 管理员私聊跨会话只读（默认关闭）：只有 owner 私聊能用、只读不改已读、不碰目标会话的已读进度。
+  'test-owner-peek.mjs',
   // NapCat 管理：版本显示（后端自报 / Windows 安装文件）、检查更新（只提示）、目录与启动文件设置、系统「浏览…」窗口（Mac / Windows）。
   'test-napcat-manage.mjs',
   // 桥接日志按实际 QQ 后端称呼（经接口平台 · NapCat），不再一律写 SnowLuma。
@@ -259,7 +275,6 @@ const tests = [
   'test-linux-support.mjs',
   // Windows 实机部署反馈的问题：Release ZIP 中文文件名 UTF-8 标志、黑话研究日志计数、会话重置清等待租约、Linux 服务文件 POSIX 路径、禁止 URL.pathname 当路径。
   'test-deploy-fixes.mjs',
-  'test-slang-guess.mjs',
   'test-dsh-model.mjs',
   'test-quote-forward.mjs',
   'test-scheduler.mjs',
@@ -268,13 +283,16 @@ const tests = [
   'test-sticker-describe.mjs',
   'test-web-image.mjs',
   'test-auto-compact.mjs',
-  'test-default-roles.mjs',
-  'test-send-limit-console.mjs',
+  'test-role-management.mjs',
+  'test-scheduling-config.mjs', 'test-send-limit.mjs', 'test-send-limit-console.mjs',
   'test-message-inject.mjs',
   'test-backfill.mjs',
+  'test-operator-replies.mjs',
+  'test-prompt-switches.mjs',
   'test-role-per-key.mjs',
   'test-dsh-auth-hint.mjs',
-  'test-prompt-fold.mjs',
+  'test-prompt-fold.mjs', 'test-prompt-tree.mjs', 'test-core-nodes.mjs', 'test-prompt-assemble.mjs', 'test-wake-delivery.mjs', 'test-prompt-api.mjs',
+  'test-prompt-vocab.mjs', 'test-turn-archive.mjs',
   // 表情库：合并/去重、按意图打分、参考名字与别名、收藏护栏、配置面与提示词接线。
   'test-stickers.mjs',
   // 平台行为契约：注册表查表、未注册时整套关闭、6 动词与四类声明、resolve 无副作用。
@@ -309,17 +327,21 @@ const tests = [
   // C1 平台统一注册表：四源合一 + 诊断码（profile_only / inbound_unsupported /
   // active_unregistered / id_conflict / config_invalid）。界面只读这一个端点。
   'test-platform-registry.mjs',
+  // 运行事实：运行时会话表按平台聚合（承载 / 7 天活跃 / 最近入站），不读磁盘档案。
+  'test-platform-activity.mjs',
   // C2 平台配置：只认当前形状（旧形状当场报错，没有迁移层）、写散键按白名单归位、扁平投影。
   'test-platform-config.mjs',
   // C2 启动期激活：platforms.active 必须真的落到运行期，两侧 fail-closed。
   'test-platform-activate.mjs',
+  // C2 能力位自检：缺必备位与旧名字只报不拦，启动日志点名。
+  'test-platform-capabilities.mjs',
   // C5 AgentPort：中立动词 + 能力位 fail-closed（capability_unsupported 而不是 TypeError），
   // 以及 DSH 适配器把每个动词落到正确的 RPC（策略判定留在桥接）。
-  'test-agent-port.mjs',
+  'test-agent-port.mjs', 'test-agent-tasks.mjs', 'test-agent-conversations.mjs',
   // S5 第二消费者：同一份能力档意图，DSH 编译成插件行、ACP 编译成 session/new 报文；
   // 两个执行体的认领差异（提示通道 / 对端权限档）必须可计算，不静默失真。
   // P1 Agent 侧插件化：owner 归属（同 owner 覆盖 / 换 owner 拒绝 / 按 owner 注销）、
-  // 装配结论（离线 / 契约不合规 / 自证失败）与三条诊断码、插件内核的 agent-provider:provide。
+  // 装配结论（离线 / 契约不合规 / 自证失败）与三条诊断码、插件内核的 agent:provide。
   'test-agent-provider.mjs',
   // P2 平台配置写口：按 id 打补丁、端点/选项分界、切换默认执行体只改指针，
   // 以及注册表为控制台补的 configured / probe 读视图与 active_pending_restart。

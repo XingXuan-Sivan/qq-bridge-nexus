@@ -16,7 +16,7 @@
 // 入站是事实记录，宁可少一笔，也不能丢一条。
 
 import { normalizeSegment } from '../../segments.mjs';
-import { mediaRefFromSegment } from '../../../media/types.mjs';
+import { mediaRefFromSegment } from './media-ref.mjs';
 import { oneBotClient } from './connection.mjs';
 
 /** OneBot 段类型 → 中立段的草稿。没收录的类型走占位文本。 */
@@ -157,7 +157,7 @@ function pickMedia(data) {
 }
 
 /** OneBot 的 id 可能是 number，也可能是 0（UID 解析失败）—— 0 一律当没有。 */
-function idText(value) {
+export function idText(value) {
   if (value === null || value === undefined) return '';
   const s = String(value).trim();
   return s === '0' ? '' : s;
@@ -254,7 +254,7 @@ export function oneBotToUnified(raw) {
   const senderId = String(raw?.sender?.user_id ?? raw?.user_id ?? '').trim();
   const selfId = idText(raw?.self_id);
   const seq = idText(raw?.message_seq);
-  // 三个名字各有用处：name 是「该叫这个人什么」，card 与 nickname 进人物库。
+  // 三个名字各有用处：name 是「该叫这个人什么」，card 与 nickname 进人物插件。
   const card = String(raw?.sender?.card ?? '').trim();
   const nickname = String(raw?.sender?.nickname ?? '').trim();
   const role = String(raw?.sender?.role ?? '').trim().toLowerCase();
@@ -376,6 +376,16 @@ export function noticeToUnified(raw) {
     };
   }
 
+  if (noticeType === 'friend_recall') {
+    const peer = idText(raw.user_id);
+    const messageId = idText(raw.message_id);
+    if (!peer || !messageId) return null;
+    return {
+      kind: 'notice', type: 'notice.recall', conversation: { type: 'private', id: peer },
+      actor: { id: peer, name: '' }, notice: { type: 'recall', ref: { messageId } },
+      ...timeOf(raw), ext: { qq: raw },
+    };
+  }
   const groupId = idText(raw.group_id);
   const memberId = idText(raw.user_id);
   if (!groupId || !memberId) return null;

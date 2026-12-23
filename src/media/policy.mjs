@@ -47,7 +47,7 @@ const REASON_TEXT = {
  *
  * 返回 `{ kinds: Set<string>, strategies: Map<kind, string[]>, limits: { maxItems, maxBytes, maxPixels } }`。
  */
-export function capabilityOf(registry, agent = 'dsh') {
+export function capabilityOf(registry, agent = '*') {
   const kinds = new Set();
   const strategies = new Map();
   const modalities = new Set();
@@ -90,7 +90,7 @@ export const DELIVERY_LADDER = ['direct', 'transcribe', 'extract', 'textify', 'l
 export function chooseStrategy(configured, available) {
   const list = Array.isArray(available) && available.length ? available : [ADDRESS];
   if (!configured || configured === AUTO) {
-    return { strategy: list.find((name) => DELIVERY_LADDER.includes(name)) ?? ADDRESS, fellBack: false };
+    return { strategy: list[0] ?? ADDRESS, fellBack: false };
   }
   if (list.includes(configured)) return { strategy: configured, fellBack: false };
   const from = Math.max(0, DELIVERY_LADDER.indexOf(configured)) + 1;
@@ -123,12 +123,17 @@ export function mediaInjectionPolicy({ chatKind = 'direct', directed = true, ref
   let bytes = 0;
   let kept = 0;
 
-  let index = 0;
-  for (const ref of Array.isArray(refs) ? refs : []) {
-    index += 1;
+  // 先分配名额，仍以原始序号展示和交付。
+  const ordered = (Array.isArray(refs) ? refs : []).map((ref, i) => ({ ref, index: i + 1 }));
+  ordered.sort((a, b) => (b.ref?.deliveryRank ?? 0) - (a.ref?.deliveryRank ?? 0));
+  for (const { ref, index } of ordered) {
     if (!ref || typeof ref !== 'object') continue;
     const kind = String(ref.kind ?? '');
     const hint = (reason) => hints.push({ index, kind, reason });
+    if (ref.referenceOnly) {
+      addresses.push({ index, kind, ref, note: 'history' });
+      continue;
+    }
     const configured = strategyOf(config, kind);
     if (configured === 'hint') {
       hint('strategy');
@@ -146,6 +151,10 @@ export function mediaInjectionPolicy({ chatKind = 'direct', directed = true, ref
       hint(configured === 'hint' ? 'strategy' : 'unsupported');
       continue;
     }
+    if (strategy === ADDRESS) {
+      addresses.push({ index, kind, ref });
+      continue;
+    }
     if (kept + 1 > maxItems) {
       dropped.push({ index, kind, reason: 'items' });
       continue;
@@ -157,21 +166,21 @@ export function mediaInjectionPolicy({ chatKind = 'direct', directed = true, ref
       continue;
     }
     const itemBytes = Number(ref.bytes);
-    if (strategy !== ADDRESS && itemBytes > 0 && bytes + itemBytes > maxBytes) {
+    if (strategy === DIRECT && itemBytes > 0 && bytes + itemBytes > maxBytes) {
       dropped.push({ index, kind, reason: 'bytes' });
       continue;
     }
     const pixels = Number(ref.width) * Number(ref.height);
-    if (strategy !== ADDRESS && Number.isFinite(pixels) && pixels > maxPixels) {
+    if (strategy === DIRECT && Number.isFinite(pixels) && pixels > maxPixels) {
       dropped.push({ index, kind, reason: 'pixels' });
       continue;
     }
-    if (strategy !== ADDRESS && itemBytes > 0) bytes += itemBytes;
+    if (strategy === DIRECT && itemBytes > 0) bytes += itemBytes;
     kept += 1;
     if (strategy === DIRECT) inline.push({ index, kind, ref });
-    else if (strategy === ADDRESS) addresses.push({ index, kind, ref });
     else transforms.push({ index, kind, ref, strategy });
   }
+  for (const entries of [inline, transforms, addresses, hints, dropped]) entries.sort((a, b) => a.index - b.index);
   return { inline, transforms, addresses, hints, dropped };
 }
 

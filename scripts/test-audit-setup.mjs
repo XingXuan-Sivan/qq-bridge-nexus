@@ -40,7 +40,7 @@ function fixture(name, patch = '') {
   fs.mkdirSync(path.join(repo, 'src/config'), { recursive: true });
   fs.copyFileSync(path.join(root, 'src/config/platforms.mjs'), path.join(repo, 'src/config/platforms.mjs'));
   // 安装适配器要读当前平台；夹具只带平台选择，不复制仓库里的账号凭据。
-  const activePlatforms = JSON.parse(fs.readFileSync(path.join(root, 'config.json'), 'utf8')).platforms.active;
+  const activePlatforms = JSON.parse(fs.readFileSync(path.join(root, 'config.example.json'), 'utf8')).platforms.active;
   fs.writeFileSync(path.join(repo, 'config.json'), JSON.stringify({ platforms: { active: activePlatforms } }));
   // 适配器与产物链的本地依赖；夹具只拷这几份，避免整棵 src 进来。
   for (const rel of ['src/profiles/paths.mjs', 'src/profiles/factory.mjs']) {

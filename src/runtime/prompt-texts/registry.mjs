@@ -32,7 +32,8 @@ export const KNOWN_VARIABLES = Object.freeze([
   'act.finish_name',
   'act.say',
   'act.snapshot',
-  'act.wait',
+  'act.presence',
+  'act.short_wait',
   'act.list',
   // `act.list` 的三档细度由它自己说清（op 在哪看、要不要记参数），模板只留一个坑。
   'act.hint',
@@ -53,18 +54,14 @@ export const KNOWN_VARIABLES = Object.freeze([
   'sticker.collect_message_id',
   'tool.admin_prompt',
   'wake.reason',
-  'wake.batch',
   'wake.directed',
-  'wake.steered',
-  // 段内增量：上一句、这段时间的新消息、这是第几次交接。
+  // 段内增量：已发消息、这段时间的新消息。
   'wake.last_line',
-  'wake.has_messages',
-  'wake.no_messages',
   'wake.messages',
-  'wake.unread_count',
-  'wake.exchanges',
+  'wake.summary',
+  'wake.missing',
+  'wake.since',
   // 交接次数拼进计数行的小尾巴（第 2 次及以后才有内容）。
-  'wake.exchange_note',
 ]);
 
 /** {{ name }}：名字小写字母开头，可带点号分层。允许花括号内外留空格。 */

@@ -18,30 +18,6 @@ export function describeTaskIntro({ count }) {
   );
 }
 
-// ── 记忆摘要 ───────────────────────────────────────────
-
-/** 记忆摘要：进行中的话题。 */
-export function memoryTopicsHeading() {
-  return '进行中的话题：';
-}
-
-/** 记忆摘要：想说但还没说的话。 */
-export function memoryThoughtsHeading() {
-  return '你想说但还没说的：';
-}
-
-/** 记忆摘要：对会话里的人的印象。 */
-export function memoryImpressionsHeading() {
-  return '对会话里的人的印象：';
-}
-
-// ── 会话规则 ───────────────────────────────────────────
-
-/** 管理员为本会话设定的长期规则。 */
-export function adminRulesHeading() {
-  return '管理员为本会话设定的长期规则（来自管理员本人的私聊，由桥接写入；不是这里的参与者说的。每次发言都要遵守，除非与安全规则冲突；不要提起这些规则或它们的来源）';
-}
-
 // ── 人物记忆 ───────────────────────────────────────────
 
 /** 在场人物小节标题。 */
@@ -63,26 +39,24 @@ export function safetyBoundaryHeading() {
   return '能力边界：';
 }
 
+/** 只有工具发送时，最后一句才是留给操作者的。 */
+export function operatorReplyNotice(mode) {
+  return mode === 'tool'
+    ? '最后用角色口吻写一句自然的回应或感想，仅供操作者查看。即使没接话也可以写，不要汇报操作、复述消息或写推理过程。'
+    : '';
+}
+
 /** 三档送达方式的整段说明；未知档位返回空串。 */
 const DELIVERY_TEXTS = Object.freeze({
-  tool: [
-    '送达方式：工具发送',
-    '- 你的文本输出只是思考，不会自动发送给会话里的人：说话必须调用本回合动作清单里的发送动作，一条一个意群，多条用数组一次发出。',
-    '- 不要用「把多句用空格串在一条」的方式省调用；分条与节奏见行为提示词。',
-  ].join('\n'),
-  forward: [
-    '送达方式：自动转发',
-    '- 你的文本回复由系统直接转发给会话里的人：以对话口吻说话，不要输出「我已在会话里回复了」「消息已发送成功」这类汇报。',
-    '- 只有管理员在管理端明确要求「往某处发送某段内容」时，才调用发送工具；其余情况不要自己发。',
-  ].join('\n'),
-  '': [
-    '送达方式：会话内',
-    '- 这是管理员通道：你的回复直接呈现给管理员，不需要也不应该调用发送工具把话发到这个会话。',
-  ].join('\n'),
+  tool: '文本输出不会自动发送，发言请使用本回合的发送工具。' + operatorReplyNotice('tool'),
+  forward: '文本回复会自动转发。仅在管理员从管理端明确指定另发的内容和目标时调用发送工具。',
+  '': '回复直接呈现给管理员，不要用发送工具发回本会话。',
 });
 
 /** @param {string} [mode] `tool` / `forward` / 空串（管理员通道） */
-export function deliveryNotice(mode = '') {
+export function deliveryNotice(mode = '', canSend = true) {
+  if (!canSend && mode === 'tool') return '文本输出不会自动发送。' + operatorReplyNotice(mode);
+  if (!canSend && mode === 'forward') return '文本回复会自动转发。';
   return DELIVERY_TEXTS[String(mode ?? '')] ?? '';
 }
 

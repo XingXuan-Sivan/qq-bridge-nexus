@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
+import { mcpProbeRoot } from './lib/mcp-probe-root.mjs';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import groups from '../src/actions/groups/index.mjs';
@@ -24,19 +25,21 @@ import '../src/user-side/adapters/qq/actions.mjs';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 
-const ACTIVE_PLATFORM = (() => {
-  try {
-    return JSON.parse(read('config.json').replace(/^\uFEFF/, '')).platforms.active.user;
-  } catch {
-    return 'qq';
-  }
-})();
+const serverRoot = mcpProbeRoot(ROOT);
+const config = JSON.parse(fs.readFileSync(path.join(serverRoot, 'config.json'), 'utf8').replace(/^\uFEFF/, ''));
+const ACTIVE_PLATFORM = config.platforms.active.user;
+
+// 插件市场那一对受 plugins.market.tools 控制：关掉就不出现在工具面，期望集合按 config 收窄。
+const MARKET_TOOLS = {
+  plugin_market: config.plugins?.market?.tools?.search !== false,
+  plugin_install: config.plugins?.market?.tools?.install === true,
+};
 
 // bridge：与平台无关的通用工具。平台 server：核心 7 组 + 平台动作组 + 只读探活 status
 // （拍一拍/表情包是平台动作组，平台 server 起来时先装用户平台侧注册表再读动作表）。
 const BRIDGE_TOOLS = [
-  'ext_call', 'ext_describe', 'ext_list', 'media_inspect',
-  'media_read', 'media_save', 'web_fetch', 'web_search',
+  'ext_call', 'ext_describe', 'ext_list', 'plugin_install', 'plugin_market',
+  'web_fetch', 'web_search',
 ];
 const PLATFORM_TOOLS = ['status', ...groupsOf('qq').map((group) => group.key)].sort();
 
@@ -44,8 +47,8 @@ const PLATFORM_TOOLS = ['status', ...groupsOf('qq').map((group) => group.key)].s
 async function withServer(script, run) {
   const transport = new StdioClientTransport({
     command: process.execPath,
-    args: [path.join(ROOT, script)],
-    cwd: ROOT,
+    args: [path.join(serverRoot, script)],
+    cwd: serverRoot,
     stderr: 'pipe',
   });
   const client = new Client({ name: 'security-audit-probe', version: '0.0.0' });
@@ -123,9 +126,15 @@ test('platform server 的工具只来自 src/actions，没有任何数据库/she
   // 自己只注册一个只读探活工具；其余全部由动作声明投影出来。
   const ownTools = [...platform.matchAll(/server\.tool\(\s*'([a-z_]+)'/g)].map((match) => match[1]);
   assert.deepEqual(ownTools, ['status'], `platform.mjs 只允许自己注册 status，实际 ${ownTools.join(', ')}`);
-  assert.match(platform, /registerTools\(server, toolSpecs\(resolve\(\{ platform: platformId, cfg \}\)\)\)/,
+  assert.match(platform, /return withPresencePolicy\(declared, readPlatformScheduling\(/,
+    '工具进程与桥接应共用同一个在场能力投影');
+  assert.match(platform, /const declared = declaredWithPreset\(platformId\);/,
+    '能力声明必须先按平台预设派生');
+  assert.match(platform, /reportDeclaredIssues\(\{ platform: platformId, cfg, declared \}\)/,
+    '启动自检必须使用派生后的声明');
+  assert.match(platform, /registerTools\(server, toolSpecs\(resolve\(\{ platform: platformId, cfg, declared \}\)\)\)/,
     '工具面必须来自注册表投影');
-  assert.match(platform, /import \{ reportDeclaredIssues, resolve \} from '\.\.\/actions\/registry\.mjs';/);
+  assert.match(platform, /import \{ reportDeclaredIssues, resolve, withPresencePolicy \} from '\.\.\/actions\/registry\.mjs';/);
   assert.match(platform, /import \{ registerTools, toolSpecs \} from '\.\.\/actions\/project\.mjs';/);
   assert.doesNotMatch(platform, /sqlite|better-sqlite|node:sqlite/i, '平台 server 不得直连数据库');
   assert.doesNotMatch(platform, /shell|powershell|bash -c/i, '平台 server 不得有 shell 能力');
@@ -138,10 +147,21 @@ test('platform.yml 的能力位与动作声明互相覆盖（没有永远 unsupp
   for (const group of groupsOf(ACTIVE_PLATFORM)) {
     for (const op of group.ops) for (const flag of op.requires) required.add(flag);
   }
+  // 内置插件声明的动作同样消费能力位（插件在运行时才注册，这里读清单静态补齐）。
+  const builtinDir = path.join(ROOT, 'builtin-plugins');
+  for (const id of fs.readdirSync(builtinDir)) {
+    const manifestPath = path.join(builtinDir, id, 'plugin.json');
+    if (!fs.existsSync(manifestPath)) continue;
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    for (const op of manifest.actions?.ops ?? []) for (const flag of op.requires ?? []) required.add(flag);
+  }
   assert.ok(required.size >= 20, `动作声明至少用掉 20 个能力位，实际 ${required.size}`);
 
   // 正向：声明用到的能力位，平台必须先声明 —— 否则该 op 永远 unsupported。
+  // `presence` 由预设派生（`presence.requestMs > 0` 时由 actionResolved 合成），不是 platform.yml 声明的。
+  const derived = new Set(['presence']);
   for (const flag of required) {
+    if (derived.has(flag)) continue;
     assert.ok(declared.flags.has(flag),
       `动作声明用到能力位 ${flag}，但 platform.yml 的 actions.supports 没声明它（该 op 会永远 unsupported）`);
   }
@@ -156,19 +176,22 @@ test('platform.yml 的能力位与动作声明互相覆盖（没有永远 unsupp
   assert.ok(declared.reactions.length > 0, '平台要声明自己的反应种类（say 的 reactions 参数靠它）');
 
   // 结论落到行为上：当前平台没有任何一个 op 落在 unsupported。
+  // `presence` 组由预设派生，静态 `resolve()` 看不到派生位，这里跳过。
   const resolved = resolve({ platform: ACTIVE_PLATFORM });
   for (const group of resolved.groups) {
+    if (group.key === 'presence') continue;
     for (const op of group.ops) {
       assert.notEqual(op.state, 'unsupported', `${group.key}.${op.op} 在 ${ACTIVE_PLATFORM} 上 unsupported：${op.why}`);
     }
   }
 });
 
-test('bridge 工具面：8 个只读工具，与 stdio 冒烟脚本同一份清单', async () => {
+test('bridge 工具面：7 个通用工具（插件安装那一对要会话令牌），与 stdio 冒烟脚本同一份清单', async () => {
   await withServer('src/mcp/bridge.mjs', async (client) => {
     const { tools } = await client.listTools();
     const names = tools.map((tool) => tool.name).sort();
-    assert.deepEqual(names, BRIDGE_TOOLS, 'bridge 工具面变了：先改这里，再确认 DSH 的 .mcp.json 与提示词');
+    const enabled = BRIDGE_TOOLS.filter((name) => MARKET_TOOLS[name] ?? true);
+    assert.deepEqual(names, enabled, 'bridge 工具面变了：先改这里，再确认 DSH 的 .mcp.json 与提示词');
     assert.deepEqual(toolsPinnedBy('scripts/test-mcp-servers-stdio.mjs', 'BRIDGE_TOOLS'), BRIDGE_TOOLS,
       '两份工具清单漂移了：test-mcp-servers-stdio.mjs 与这里必须一致');
     // 只读：没有任何写文件/发送/执行类工具混进来。
@@ -200,7 +223,7 @@ test('平台工具面：只来自动作声明，且旧的免令牌读工具不�
 // 会话令牌只有一条传递路径：桥接只从 x-agent-token 头读。请求体里的 token 不再参与认证，
 // 唯一允许保留的 body.token 是 rotate-token 的「新令牌」输入（它不是凭据，是要写入的值）。
 test('bridge reads the agent token only from x-agent-token', () => {
-  const source = read('src/bridge.js');
+  const source = read('src/bridge-runtime.js');
   assert.match(source, /const agentTokenOf = \(req\) => String\(req\.headers\?\.\['x-agent-token'\] \?\? ''\)\.trim\(\)/);
   const bodyReads = source.match(/body\.token\b/g) ?? [];
   assert.equal(bodyReads.length, 1, `body.token 只剩 rotate 新令牌那一处，实际 ${bodyReads.length} 处`);

@@ -96,6 +96,7 @@ export function pickBucketMs(windowMs, maxBuckets) {
 export function createTokenLedger({
   file,
   log = () => {},
+  debug = () => {},
   getPriceTable = () => null,
   resolveKey,
   maxLines = 20000,
@@ -147,6 +148,8 @@ export function createTokenLedger({
   let droppedLines = 0;
 
   function keyOf(sessionId) {
+    // 受限任务的计量键按应用执行引用独占，不参与聊天会话反查。
+    if (sessionId.startsWith('task:') && sessionKeys.has(sessionId)) return sessionKeys.get(sessionId);
     let key;
     try {
       key = resolveKey?.(sessionId);
@@ -189,6 +192,7 @@ export function createTokenLedger({
           unpricedTokens: Number(record.unpricedTokens) || 0
         },
         dropped: Number(record.dropped) || 0,
+        ...(Array.isArray(record.taskSteps) ? {taskSteps:new Set(record.taskSteps)} : {}),
         maxSeq: Number.isFinite(Number(record.maxSeq)) ? Number(record.maxSeq) : -1
       });
       if (t > (sessionSeen.get(sid) ?? 0)) sessionSeen.set(sid, t);
@@ -230,6 +234,8 @@ export function createTokenLedger({
         turn,
         step,
         retry,
+        requestedAt: record.requestedAt,
+        usageRef: typeof record.usageRef === 'string' ? record.usageRef : undefined,
         turnId: typeof record.turnId === 'string' && record.turnId ? record.turnId : null,
         model: record.model,
         provider: record.provider,
@@ -302,6 +308,7 @@ export function createTokenLedger({
       out.push({
         k: 'turn', t: s.t, sid: s.sessionId, key: s.key, seq: s.seq,
         turn: s.turn, step: s.step, retry: s.retry,
+        ...(s.usageRef ? { usageRef:s.usageRef, requestedAt:s.requestedAt } : {}),
         ...(s.turnId ? { turnId: s.turnId } : {}),
         model: s.model, provider: s.provider, b: s.buckets
       });
@@ -313,6 +320,7 @@ export function createTokenLedger({
         pb: e.priceBuckets,
         // 旧格式的冻结金额只在没有模型维度时落盘；新记录一笔都不存。
         ...(e.legacy ?? {}),
+        ...(e.taskSteps ? {taskSteps:[...e.taskSteps]} : {}),
         dropped: e.dropped, maxSeq: Number(e.maxSeq) >= 0 ? Number(e.maxSeq) : -1
       });
     }
@@ -362,6 +370,11 @@ export function createTokenLedger({
         // 基线里了，再相加就是重复计费（见 evictionCovered()）。
         maxSeq: -1
       };
+      // 每个任务计量引用独占一个虚拟会话，没有可抵扣重放的投影基线。
+      // 淘汰明细后仅记下已结算的步骤与重试。旧汇总没有完整清单，继续按最大序号核对。
+      if (sample.usageRef && sample.sessionId === 'task:' + sample.usageRef && (!acc.dropped || acc.taskSteps)) {
+        (acc.taskSteps ??= new Set()).add(sampleKeyOf('',sample.turn,sample.step,sample.retry));
+      }
       acc.buckets = addBuckets(acc.buckets, sample.buckets);
       const sampleSeq = Number(sample.seq);
       if (Number.isFinite(sampleSeq) && sampleSeq >= 0) {
@@ -427,8 +440,16 @@ export function createTokenLedger({
   function maybeCompact() {
     if (journalLines <= maxLines && samples.size <= maxLines && !evictedDirty) return;
     const dropped = evictOldestSamples();
-    if (dropped > 0) log(`token 账本：逐轮明细超过 ${maxLines} 条，已淘汰最旧的 ${dropped} 条（累计总量不受影响）`);
+    if (dropped > 0) debug(`token 账本：逐轮明细超过 ${maxLines} 条，已淘汰最旧的 ${dropped} 条（累计总量不受影响）`);
     compact();
+  }
+
+  // 仍按同一条 (会话、回合、步骤、重试) 路径去重。应用切换时原始会话号可能重用。
+  function ingestTaskSample(event, {key, usageRef, requestedAt, model, provider}) {
+    const sessionId = 'task:' + usageRef;
+    sessionKeys.set(sessionId,key);
+    return ingestSample({...event, sessionId, usageRef, requestedAt,
+      model:event.model ?? event.usage?.model ?? model, provider:event.provider ?? provider});
   }
 
   // ── 摄入 ────────────────────────────────────────────────────────────────
@@ -452,7 +473,7 @@ export function createTokenLedger({
    * @param {object} args.usage         provider 返回的原始用量桶
    * @returns {boolean} 是否产生了新的账本记录
    */
-  function ingestSample({ sessionId, turn, step, retry = 0, seq, at, turnId = null, model, provider, usage } = {}) {
+  function ingestSample({ sessionId, turn, step, retry = 0, seq, at, turnId = null, usageRef, requestedAt, model, provider, usage } = {}) {
     if (typeof sessionId !== 'string' || !sessionId || !usage || typeof usage !== 'object') return false;
     // 时间优先取采样自带的时间（由平台写入），它决定峰谷档位；
     // 取不到才回落到「收到时间」，避免机器时钟/重放顺序影响计价。
@@ -469,12 +490,20 @@ export function createTokenLedger({
     const sk = sampleKeyOf(sessionId, turnOf, stepOf, retryOf);
     const prev = samples.get(sk);
     if (prev && seqOf >= 0 && prev.seq >= seqOf) return false;
+    if (!prev && usageRef && sessionId === 'task:' + usageRef) {
+      // 快照会重复发送已经并入累计桶的用量。按原采样键核对，允许此前缺失的较早步骤迟到。
+      const past = evicted.get(sessionId);
+      if (past?.taskSteps ? past.taskSteps.has(sampleKeyOf('',turnOf,stepOf,retryOf))
+        : past && seqOf >= 0 && seqOf <= past.maxSeq) return false;
+    }
 
     // turnId 指回回合台账：跨会话维度看「这一轮花了多少」靠它把两本账串起来。
     const turnTag = typeof turnId === 'string' && turnId ? turnId : null;
     const record = {
       k: 'turn', t, sid: sessionId, key, seq: seqOf,
       turn: turnOf, step: stepOf, retry: retryOf,
+      requestedAt: requestedAt ?? prev?.requestedAt,
+      usageRef: usageRef ?? prev?.usageRef,
       ...(turnTag ? { turnId: turnTag } : {}),
       model: model ?? prev?.model,
       provider: provider ?? prev?.provider,
@@ -482,7 +511,7 @@ export function createTokenLedger({
     };
     samples.set(sk, {
       sessionId, key, seq: seqOf, t, turn: turnOf, step: stepOf, retry: retryOf,
-      turnId: turnTag,
+      turnId: turnTag, usageRef: record.usageRef, requestedAt:record.requestedAt,
       model: record.model, provider: record.provider, buckets
     });
     if (t > (sessionSeen.get(sessionId) ?? 0)) sessionSeen.set(sessionId, t);
@@ -579,6 +608,7 @@ export function createTokenLedger({
           sessionId: s.sessionId,
           key: s.key,
           turn: s.turn,
+          ...(s.usageRef ? {usageRef:s.usageRef,requestedAt:s.requestedAt} : {}),
           steps: 0,
           attempts: 0,
           startedAt: s.t,
@@ -1127,6 +1157,7 @@ export function createTokenLedger({
         ...keyMeta(key),
         sessionId: s.sessionId,
         turn: s.turn,
+        ...(s.usageRef ? {usageRef:s.usageRef} : {}),
         step: s.step,
         retry: s.retry,
         model: s.model ?? null,
@@ -1184,6 +1215,7 @@ export function createTokenLedger({
 
   return {
     ingestSample,
+    ingestTaskSample,
     ingestBaseline,
     summary,
     conversation,

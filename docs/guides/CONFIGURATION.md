@@ -2,7 +2,7 @@
 
 > **0.4.2 口径**：行为预设层已整层删除（档案列表、克隆、`usedBy`、备份目录、条目级 `defaultBehavior` 都不存在了）。平台行为由 `profiles/platforms/<平台>/platform.yml` 的 `behavior` 段与同目录的 `style.md`（语感）决定，机制说明在 `mechanics.md`；没有全局默认方案；旧 `social-v1` / `social-v2` / `access` 页面已下线。本文只描述**当前版本**的字段。
 
-原版字段（`allow/deny`、`social*`、`slang` 等）的说明见 [../../README.md](../../README.md)「安装与配置」，含义未变。
+原版字段（`allow/deny`、`social*` 等）的说明见 [../../README.md](../../README.md)「安装与配置」，含义未变。
 
 **平台配置（当前 v4）**：所有「用哪个平台、它怎么连」都收在 `config.json` 的 `platforms` 段里，
 旧版顶层键 `platform.*` / `snowluma.*` / `dsh.*` 在首次启动时**一次性迁移并删除**（迁移前备份
@@ -19,6 +19,14 @@
 
 下文中带 `platforms.users.<id>.` / `platforms.agents.<id>.` 前缀的路径都指这个段；写散在条目里
 （不在 `transport`/`options`/`endpoint` 下）的键会被自动归位，不会丢。
+
+## 日志与运维
+
+在「日志与运维 → 日志」可查实时输出和历史记录。同一会话连续遇到模型错误时只提醒一次，后台记录首次错误并汇总同因重复次数。恢复后，下一次符合条件的请求照常处理。
+
+在「日志 → 筛选」直接选择组件、事件名、平台或插件。查看单次启动的记录可先选启动批次。日志正文保留换行，原始事件标识可在详情中查看。
+
+在「日志 → 日志设置」按来源设置终端级别、格式、单流输出、保留天数和容量。控制中心还能设置第三方服务的采集、跟随、解析与编码。策略保存在 `state/logs/` 对应分区下的 `policy.json`，不需要编辑 `config.json`。首次切换和清理范围见[日志与运维](../spec/OPS_SPEC.md)。
 
 ## `platforms.agents.<id>` —— 多实例与默认 Agent 平台
 
@@ -76,49 +84,30 @@ Agent 侧可以同时存多条平台的配置：`agents` 里每条都有自己�
 ```jsonc
 "access": {
   "bind": "127.0.0.1",                       // 穿透客户端与控制台同机时保持默认；只有穿透终点在别的机器才改 0.0.0.0
-  "publicHosts": ["nexus.example.com"],      // 逐条写，不接受通配符
+  "publicHosts": ["nexus.example.com"],      // 逐条写，不接受通配符；映射到非标准端口就写 "example.com:8443"
   "publicScheme": "https",                   // https 时 cookie 带 Secure（改名为 __Host-console_token）、下发 HSTS
-  "publicUrl": "https://nexus.example.com",  // 可选：对外展示的绝对地址（控制中心「打开控制台」链接）；不参与校验
   "failedAuthLimit": 10,                     // 连续失败超过该次数返回 429（默认 10）
   "failedAuthWindowSec": 300                 // 计数窗口（默认 300 秒）
 }
 ```
 
-- 判断逻辑唯一真源：`src/http/access.mjs`（`hostAllowed` / `originAllowed`）。控制台 3111 与控制中心 3099 共用同一组 `publicHosts`。
-- 端口不是安全边界：回环主机名必须带实际绑定端口，公网域名允许空端口 / 绑定端口 / scheme 默认端口。隧道把服务映射到非标准端口时，把端口写进条目（`"publicHosts": ["example.com:8443"]`），只放行该域名的该端口。DNS rebinding 用的攻击者域名仍在 hostname 层被拒绝。
+- 判断逻辑唯一真源：`src/http/access.mjs`（`hostAllowed` / `originAllowed` / `addressFor`）。控制台 3111 与控制中心 3099 共用同一组 `publicHosts`。
+- 回环不看端口：`127.0.0.1` / `localhost` / `[::1]` 带任何端口都算本机；公网域名必须登记，允许空端口 / 绑定端口 / scheme 默认端口。DNS rebinding 用的攻击者域名仍在 hostname 层被拒绝。
+- 「打开控制台」的地址按访问者实际从哪进来算（`addressFor`）：本机进就给本机地址，经公网域名进才给公网地址。没有全局公网地址可配，所以不会出现「本地点进去被送进已失效的隧道」。
 - 没有真实来源 IP 可用（穿透后全是 `127.0.0.1`，`X-Forwarded-For` 可伪造），所以限流按全局计数，不按 IP。
 - 部署步骤、风险清单与两种典型拓扑见 `docs/_internal/CONSOLE_PUBLIC_ACCESS_PLAN.md`。
 
-## `continuity` —— 人际连续性
+## `continuity` —— 已移除
 
-| 字段 | 默认 | 说明 |
-| --- | --- | --- |
-| `enabled` | `true` | 总开关。关闭后不记录人物、不处理成员事件、不注入【在场人物】 |
-| `sharePolicy` | `"identity"` | `none` / `identity` / `shared`，见 [CONTINUITY.md](CONTINUITY.md) §4；非法值按 identity 处理 |
-| `injectPeople` | `true` | 是否在二代唤醒提示词里注入【在场人物】 |
-| `injectMaxPeople` | `8` | 每次最多注入几个人 |
-| `injectMaxChars` | `1500` | 【在场人物】小节的字数上限（成本护栏） |
-| `reconcileOnConnect` | `true` | 连上 SnowLuma 后拉成员名单对账（首次部署建档 / 补记漏掉的入退群） |
-| `joinEvents.wake` | `true` | 入群事件是否唤醒二代会话 |
-| `joinEvents.wakeOn` | `["stranger","knownElsewhere","returning"]` | 哪些入群分类会唤醒 |
-| `leaveEvents.wake` | `false` | 退群事件是否唤醒 |
-| `dedupeWindowMs` | `600000` | 入/退群事件去重窗口 |
-| `pruneListedAfterDays` | `0`（关） | 保留策略：删除这么多天未出现、无记忆、未被管理员设定的 `listed` 记录 |
-| `groups.<群号>.label` | `""` | 群标签。在 `identity`/`shared` 策略下，别的群里会显示「也在『标签』见过」；不设则只显示「另外 N 个群」 |
-| `groups.<群号>.sharePolicy` | 继承 | 只能比全局更严 |
-| `groups.<群号>.recordable` | `true` | `false`：该群不写人物库、不被其它群看见、AI 不能在该群记人 |
+旧人物、旧记忆的本机数据保留，升级不会自动导入。
 
-> `config.example.json` 里的 `groups` 用的是**示例群号 10001 / 20002**，部署时请删除或改成真实群号。
+## 内置插件
 
-## `admin` —— owner 私聊管理通道
+- [Soulkit 记忆](../../builtin-plugins/soulkit-memory/GUIDE.md) 默认启用。内置服务随插件启动，默认开启采集、预取和主动记忆工具。只有使用已关联角色的会话才接入记忆。外部服务设置见 `plugins.plugins.soulkit-memory.config`。
+- [音视频处理](../../builtin-plugins/media-av/GUIDE.md) 默认启用。工具来源、自动下载、抽帧和音量归入 `plugins.plugins.media-av.config`。自动模式依次检测指定路径、托管工具和系统环境。只有「自动选择」和「插件托管」两种模式允许下载。默认只检测本机工具，可从「全局配置 → 媒体处理 → 音视频处理」手动安装。按需打开「缺少工具时自动下载」（`autoDownload`）后，插件会在启动时检查并补齐缺失的工具。手动卸载后暂停自动下载，直到重新安装。
+- [黑话词库](../../builtin-plugins/slang/GUIDE.md) 默认关闭。需要时在「插件 → 已安装」启用。
 
-| 字段 | 默认 | 说明 |
-| --- | --- | --- |
-| `enabled` | `true` | 关闭后 owner 私聊不再处理管理命令；特权斜杠命令仍被拦截，不会透传 |
-| `showPrivateNotes` | `false` | 管理通道 `/whois` 是否显示私聊来源记忆的原文（默认只显示条数） |
-| `approvalArgsMaxChars` | `600` | 审批消息里参数展示的字数上限 |
-
-owner 与管理员名单（`owner` / `admins`）的字段与命令可用范围见 [ADMIN_CHANNEL.md](ADMIN_CHANNEL.md)；管理员条目的 `caps` 决定他能做什么（`approve` / `sessions` / `scheduler` / `memory`），没有「通知」这一维。
+每个插件的开关保存在 `plugins.plugins.<id>.enabled`。已保存的开关优先于默认值。
 
 ## `approvals` —— 审批通知与记录
 
@@ -128,8 +117,11 @@ owner 与管理员名单（`owner` / `admins`）的字段与命令可用范围�
 | `targets` | `["requester","owner","admins"]` | 通知对象，同时决定谁能在 QQ 里直接批复：`requester` 发起审批的会话、`owner` 所有者私聊、`admins` 具 `approve` 能力位的管理员私聊 |
 | `timeoutMin` | `5` | 等待分钟数（下限 1）；工具审批到点自动拒绝，系统请求到点只标「已忽略」 |
 | `keepRecords` | `200` | 终态记录保留条数；超出后旧记录从 `state/admin/requests.jsonl` 里滚掉 |
+| `previewMaxChars` | `600` | 审批通知里参数预览的最大字符数（80–4000），只影响展示，不影响执行 |
 
 缺省整段即用默认值；控制台「会话与审批」页的「请求设置」读写的就是这一段。
+
+owner 与管理员名单（`owner` / `admins`）的字段与命令可用范围见 [ADMIN_CHANNEL.md](ADMIN_CHANNEL.md)；管理员条目的 `caps` 决定他能做什么（`approve` / `sessions` / `scheduler` / `memory`），没有「通知」这一维。
 
 提问超时不在这一段：顶层 `questionTimeoutMs`（毫秒，默认 `300000`），控制台「请求设置 → 提问超时（分钟）」写的就是它。提问与审批共用同一套条目、通知与记录，类型分别是 `question` 与 `agent-operation` / `system-request`。
 
@@ -161,25 +153,23 @@ owner 与管理员名单（`owner` / `admins`）的字段与命令可用范围�
 
 “平台自己什么时候压”由平台在 `profiles/agent-platforms/<id>/platform.yml` 的 `modelCatalog.compact.approxTokens` 申报；桥接只用它当阈值上限，默认阈值是桥接自己的通用档位，不读平台数字、也不为某个平台特调。
 
-压缩只把较早的历史换成摘要，桥接自己的记忆（群规则、话题、印象）不受影响；压缩后下一次唤醒会重新完整给黑话表、表情块和角色卡。
+压缩只把较早的历史换成摘要，桥接自己的记忆（群规则、话题、印象）不受影响；压缩后下一次唤醒会重新完整给表情块和角色卡。
 
-## 提示词投递与体量观测（`promptDelivery` / `behaviorPrompt` / `limits.promptBlocks`）
+## 提示词结构（`prompt`）
 
 平台话术与行为约束不再每轮全量重发：同会话第一次给全文，之后只给一行引用。
 口径与验收指标见 [PROMPT_BUDGET.md](../spec/PROMPT_BUDGET.md)，控制台入口是「注入块」页。
 
 | 字段 | 默认 | 说明 |
 | --- | --- | --- |
-| `promptDelivery.platform` | `"auto"` | `auto` = 每会话只发一次全文，之后给引用；`full` = 每轮全量（不再复用） |
-| `promptDelivery.refreshWakes` | `30` | 同一会话满这么多次唤醒后强制重新给一次全文（防止早先那次被对端压缩掉） |
-| `promptDelivery.refreshHours` | `12` | 同上，按小时计；两个条件任一满足就重发 |
-| `behaviorPrompt.injection` | `"auto"` | 行为提示词的注入方式：`auto` / `full` / `off`（`off` 后完全不出现在提示词里） |
-| `limits.promptBlocks.total` | `20000` | 唤醒提示词总量的**告警阈值**（字），不是硬预算：超过只写一条告警日志（同会话每小时最多一条），不裁任何块；`0` = 不告警 |
-| `limits.promptBlocks.perBlockDefault` | `0` | 没有单独配上限的内置块的默认字符上限；`0` = 不兜底。单块超出按字符截断；只有总量栅栏（`maxPromptAppendChars`）才会整块跳过 |
+| `prompt.totalWarn` | `20000` | 装配后提示词总量的**告警阈值**（1000–100000 字）：超过只写日志与台账，不裁任何节点 |
+| `prompt.autoFold` | `true` | 自动折叠总开关；关掉后每轮都给全文 |
+| `prompt.refreshWakes` | `30` | 同一会话满这么多次唤醒后强制重新给一次全文（1–10000） |
+| `prompt.personaInjectChars` | `8000` | 人格卡注入总量上限（1000–20000）；人格卡由树外 provider 提供，不是节点属性 |
+| `prompt.nodes.<id>.enabled` | `true` | 唯一的节点配置，只接受 `enabled`；节点 id 与结构见 [PROMPT_STRUCTURE.md](../spec/PROMPT_STRUCTURE.md) |
 
-- 单块上限也可以按块 id 写在 `promptBlocks.<id>.maxChars`（`null` = 不限）。插件块默认不限，由实现自己决定各段预算。
-- `limits.maxPromptAppendChars` 只管插件追加段的总量栅栏（整块跳过），与唤醒提示词无关。
-- 两个状态文件：`state/prompt-block-state.json`（会话 + 内容指纹，只存指纹不存正文）、`state/prompt-budget.jsonl`（一行一唤醒的字符数与投递方式，4MB 轮转）。删掉前者等于让所有会话重新收一次全文。
+- 两个状态文件：`state/prompt-structure.json`（会话 + 节点指纹与唤醒计数，只存指纹不存正文）、`state/logs/traces/prompt-budget.jsonl`（一行一唤醒的字符数与投递方式，4MB 轮转）。删掉前者等于让所有会话重新收一次全文。
+- 插件不能改这些值：它们只管内置节点的开关与体量观测，插件自己的内容走各自注册的节点。
 
 ## 定时任务与定时静默
 
@@ -205,27 +195,26 @@ owner 与管理员名单（`owner` / `admins`）的字段与命令可用范围�
 目标群开着静默模式时拒绝；托付内容会过敏感信息过滤，只保存在内存里（不落盘）；每次托付或被拒都记入管理审计（`/audit`）。
 群会话按群里的情况决定怎么说；明显不合适的托付（比如会泄露私聊内容）它可以不做。
 
-## 管理员私聊跨群查看与群长期规则（默认关闭）
+## 管理员私聊跨群查看（默认关闭）
 
-会话之间默认互相隔离：私聊里的 AI 看不到群里的消息，它记下的东西也只存在私聊会话自己的记忆里，所以你在私聊里说「群里以后要这样」，群里的 AI 是看不到的。打开这个开关后，**只有你本人的私聊**会话多两个工具：
+会话之间默认互相隔离：私聊里的 AI 看不到群里的消息，它记下的东西也只存在私聊会话自己的记忆里。打开这个开关后，**只有你本人的私聊**会话多一个工具：
 
 | 工具 | 作用 |
 | --- | --- |
-| `qq_owner_peek_group` | 只读查看某个白名单群最近的消息（≤50 条）、该群会话的记忆摘要和长期规则。不会标记那个群的已读，也不能在那个群发言 |
-| `qq_owner_group_rule` | 给白名单群增删「长期规则」（每群 ≤10 条，每条 ≤200 字）。规则由**桥接**写进那个群会话的记忆，之后每次唤醒都注入【管理员为本群设定的长期规则】；群会话自己的记忆工具改不动、清不掉 |
+| `qq_owner_peek_group` | 只读查看某个白名单群最近的消息（≤50 条）。不会标记那个群的已读，也不能在那个群发言 |
 
 | 配置 | 默认 | 说明 |
 | --- | --- | --- |
 | `socialV2.tools.ownerGroupAccess` | `false` | 开关。必须显式设为 `true`；改动后重启桥接，并重启 DSH 才会出现在工具列表里 |
 
-不变的边界：在群里说话仍然只能走托付（`qq_ask_group_session`），私聊的令牌依旧不能直接往群里发；规则只用于说话习惯，不能改模式、权限或安全设置（那些只能用管理通道命令）；查看与增删规则都记入管理审计，增删规则会私聊通知你。
+不变的边界：在群里说话仍然只能走托付（`qq_ask_group_session`），私聊的令牌依旧不能直接往群里发；长期规则不在核心，改由内置的记忆插件在控制台「记忆」页里按会话维护（见 `MEMORY_SUBSYSTEM.md`）。查看记入管理审计。
 
 ## 平台行为 `behavior.sticker.maxBytes` —— 表情单张大小上限（默认 `10485760`，即 10MB）
 
 AI **收藏**群友的表情、**发送**收藏表情时，桥接会先自己下载并校验图片（DNS 固定、逐跳校验、限制大小），再以 base64 交给网关；超过这个上限就拒绝。
 
 - 写在 `profiles/platforms/<平台>/platform.yml` 的 `behavior.sticker.maxBytes`，也可以由单个会话覆盖；取值范围 256KB ～ 40MB，超出按边界钳制。上界是给传输留的余量：base64 会膨胀约 1/3，40MB 编码后约 54MB，仍在接口平台单条消息 64MB 的上限内。
-- **不影响媒体管线**：把聊天图片 / 表情图交给模型看（含 `qq_get_sticker_image`）用的是另一组配置 `media.defaults.budget`（单条字节上限默认 8MB、像素上限默认 4MP、单条消息最多 3 项），可在「全局配置 → 扩展功能 → 媒体处理」里改。
+- **不影响媒体管线**：把聊天图片 / 表情图交给模型看（含 `qq_get_sticker_image`）用的是另一组配置 `media.defaults.budget`（自动处理默认每轮 8,000,000 字节、最多 3 项，单图 4,000,000 像素），可在「全局配置 → 媒体处理」里改。
 - 直连 SnowLuma（不经接口平台）时，SnowLuma 自身对单条消息的大小限制没有实测过；遇到发送失败可以先调小这个值。
 
 ## `platforms.users.<平台>.transport.stickerTempDir` —— NapCat 收藏表情用的临时目录（默认留空）
@@ -233,28 +222,29 @@ AI **收藏**群友的表情、**发送**收藏表情时，桥接会先自己下
 只在网关是 NapCat 时用到：NapCat 的 `add_custom_face` 只接受本地文件路径，桥接会把已校验的表情字节写成一个随机名、权限 0600 的临时文件交给它，调用结束立即删除。
 留空时：macOS 用 QQ 沙盒容器里的 `~/Library/Containers/com.tencent.qq/Data/tmp`（App Store 版 QQ 读不到系统临时目录），其它系统用系统临时目录。SnowLuma 不用这个目录。
 
-## `media` —— 图片 / 语音 / 视频怎么送进模型
+## `media`
 
-媒体管线的策略、预算、缓存与组件参数。控制台「全局配置 › 扩展功能 › 媒体处理」改的就是这一段。
+「全局配置 → 媒体处理」控制如何取文件、给模型看什么以及允许发出哪些媒体。「平台配置 → 调度机制 → 消息注入」决定一轮中有哪些消息，详见[平台设置](../spec/PLATFORM_PAGES.md)。
 
-```jsonc
-{
-  "media": {
-    "defaults": { "strategy": "auto", "budget": { "maxItems": 3, "maxBytes": 8000000, "maxPixels": 4000000 } },
-    "kinds": { "image": { "strategy": "auto" }, "video": { "strategy": "hint", "maxFrames": 6 }, "file": { "strategy": "path" } },
-    "transformers": {},
-    "resolvers": { "qq": { "timeoutMs": 15000, "maxBytes": 8000000 } },
-    "cache": { "days": 3 }
-  }
-}
-```
+| 配置 | 默认值 | 用途 |
+| --- | --- | --- |
+| `defaults.strategy` | `auto` | 优先按执行体能力直投，再选择可用处理器。没有合适实现时保留原件引用 |
+| `defaults.budget` | 3 项、8,000,000 字节、4,000,000 像素 | 控制单轮自动处理数量、内容字节及单图像素。数量设为 0 时仍可按 ID 请求原件 |
+| `kinds` | 跟随默认 | 每类可选策略及实现。自动、直投、转写、抽帧、读文本、仅引用和提示的可用性随组件变化 |
+| `source` | 64 MiB、30 秒 | 单个原件允许读取的体积及等待期限 |
+| `transformers.whisper` | 未启用 | 可配置转写地址、模型和密钥。外部服务会收到语音或视频音轨，可能产生费用 |
+| `audio` | 发送关闭 | 只读素材目录、语音时长和频率。还需目标平台授予发语音权限 |
+| `generators` | 空列表 | 显式允许的生成器 ID。注册插件后由管理员选择 |
+| `storage` | 3 天、512 MiB | 生成结果和派生工件的保留时间及容量 |
+| `outbound` | 25 MiB、4 项 | 出站附件的体积和数量限制，平台还可能另有限制 |
 
-- `defaults.strategy`：没有单独指定的模态走这一条。可选 `auto` / `direct` / `transcribe` / `extract` / `textify` / `list` / `address` / `hint`：`direct` 要有模型真能收的投递组件，`transcribe`（语音转写）、`extract`（视频抽帧）要有可用处理器，`textify`（按文本读）与 `list`（只列条目）不需要外部工具，`address` 只给路径或链接让模型自己取。没注册过的策略在保存时就被拒绝，不会留成永远不生效的死配置。
-- `defaults.budget`：`maxItems` 0～20 项、`maxBytes` 64KB～64MB、`maxPixels` 1 万～2 亿像素。超出的媒体不进模型，改成带原因的占位文字。
-- `kinds.<模态>`：按模态覆盖策略。模态是开放词表（内置 image/sticker/face/video/audio/file/card），插件新增的模态不认识也照收，落回 `defaults`。
-- `transformers` / `resolvers`：按 id 放组件参数。id 必须是真的注册过，否则保存时拒绝。
-- **语音转写**：内置 `whisper` 组件在 `transformers.whisper.endpoint` 非空时立即可用（OpenAI 兼容的 `/audio/transcriptions`，`multipart/form-data`，回 `{ "text": "..." }`）；端点留空时 `transcribe` 策略不可选，语音落回提示。转写结果是 `[语音 1：<文本>]`，失败是 `[语音 1：<原因>]`。
-- `storage.days` / `storage.maxBytes`：工件库保留天数（1～30，默认 3）与总量上限（默认 512MB）。工件按内容寻址存在 `state/media/`，同一份内容只占一份空间；超期或超量按最旧优先淘汰，每小时跑一次，启动与保存配置时也各跑一次。
+在「插件 → 音视频处理 → 配置」调整抽帧数量（1–12，默认 6）、最长边（480–2560 像素，默认 1280）、音量（10%–400%，默认 100%）和响度归一。首次遇到原有工具设置时，桥接先备份为 `config.json.media-<时间戳>.bak`，再一次性迁移。已保存的插件选项和启停状态优先。
+
+按类型指定处理器时，`kinds.<类型>.transformers` 是有序的实现列表。空列表按组件优先级选择。设置了列表后，只使用指定的实现。组件不可用时可以通过「媒体组件」刷新检测，刷新会保留编辑中的配置。
+
+界面中的「最近处理」可区分模型拒收、取件失败、超额和仅引用。普通入站附件优先从来源读取。平台删除文件或链接无法刷新时，桥接不能保证找回。要自行处理或长期留存原件，可让 Agent 使用媒体动作保存到当前工作区。
+
+详见[媒体收发与原件引用](../spec/MEDIA_IO_MODEL.md)及[语音与音频](VOICE.md)。
 
 ## `forward` —— 合并转发一次读多少
 
@@ -313,21 +303,53 @@ AI **收藏**群友的表情、**发送**收藏表情时，桥接会先自己下
 ## `platforms.users.<id>.options.backfill` —— 断线期间错过的消息，恢复后补收
 
 电脑睡眠（比如 Mac 合盖）、NapCat 重启、桥接停过的时候，这段时间群里和私聊的消息不会作为事件推给桥接，AI 也就不知道有人 @ 过它。
-桥接发现两次事件包隔得太久，就在连接恢复后用 `get_group_msg_history` / `get_friend_msg_history` 把这段时间的消息补收进未读。
+桥接会在连接恢复后用 `get_group_msg_history` / `get_friend_msg_history` 把这段时间的消息补收进未读。连接中断、账号掉线、接收链路异常都会触发这项检查，即便期间还有心跳。桥接重启后首次收到事件时也检查上次记录以来的消息。
 
 | 字段 | 默认 | 说明 |
 | --- | --- | --- |
 | `enabled` | `true` | 总开关 |
-| `gapMs` | `120000` | 两次事件包隔了这么久就认为断过（心跳 30 秒一次；范围 1～60 分钟） |
-| `settleMs` | `10000` | 恢复后等多久再补收 |
+| `gapMs` | `120000` | 没收到明确离线信号时，两包间隔超过此值才检查。范围 1～60 分钟 |
+| `settleMs` | `3000` | 恢复后等多久再补收。重叠故障等各项均恢复后合并检查 |
 | `maxAgeMinutes` | `360` | 比这更早的消息只记下，不唤醒 AI |
 | `maxPerConversation` | `50` | 每个会话最多补几条 |
 | `lookbackMs` | `60000` | 从断线前最后一个事件包再往前多看一点，防止边界上的消息漏掉（重复的按消息 ID 去掉） |
 
-- 补收对所有会话生效（单管道，没有模式开关）。
-- 补收的消息带 `backfill: true` 和原始发送时间；有 @ / 私聊等直接找 AI 的，照常排唤醒，唤醒提示最前面会说明这是补收的。
+- 补收覆盖当前账号下已知且允许接收的会话。每次只能读取后端返回的最近一页。消息过多时，超过 `maxPerConversation` 的部分可能取不到。
+- 拉取失败后，每隔一分钟只重试还没补齐的会话，最多五次。已识别的 SnowLuma 返回当前私聊对象的 UID 解析错误时，会限频刷新好友映射。只有原历史接口返回可核验的记录才能补入未读。仍失败时保留待补时间，当前进程下次恢复连接时再试。
+- 补收消息带 `backfill: true` 和原始时间。同一会话一批只安排一次回看，优先保留 @ 自己、私聊和引用自己的来信。明确发给其他人的话只留作背景。允许主动参与时，适合接话的普通消息也能触发回看。静默和发言权限继续生效。
+- 断线前已经入库、尚未交给 Agent 的直接来信也会检查。已知由 Agent 接收的请求不自动重发。恢复时会核对账号、对话、原始时间和消息编号，无法确认归属的历史消息跳过。
 - **补收的消息不执行任何命令、审批、角色切换**；管理员私聊里补收到的命令只私聊提醒你「没有执行，需要的话重发」。
 - 补不回来的：拍一拍、入群等通知事件；断线期间被撤回的消息。
+
+## `plugins.market` —— 插件市场的索引源与工具开关
+
+```json
+{
+  "plugins": {
+    "market": {
+      "indexes": [
+        {
+          "url": "https://raw.githubusercontent.com/XingXuan-Sivan/qq-bridge-nexus/dev/market/index.json",
+          "title": "QQ Bridge 插件市场"
+        }
+      ],
+      "tools": { "search": true, "install": false }
+    }
+  }
+}
+```
+
+| 字段 | 默认 | 说明 |
+| --- | --- | --- |
+| `indexes` | 一条默认源 | 索引源清单，最多 8 条，**第一个是默认源**。`url` 只接受 `https:`；本机调试可写 `http://127.0.0.1:端口/...`。写空数组表示不配任何源，市场页显示「没有配置索引源」，不报错 |
+| `indexes[].title` | 索引自己的 `title` | 下拉里显示的名字；省略时用索引里的 `title`，再省略用主机名 |
+| `tools.search` | `true` | 是否把 `plugin_market`（列源 / 搜索 / 看详情）暴露给 AI |
+| `tools.install` | `false` | 是否把 `plugin_install`（安装 / 卸载）暴露给 AI。默认关闭：安装会往磁盘写代码 |
+
+- 索引格式见 [PLUGIN_MARKET.md](../spec/PLUGIN_MARKET.md) §2——任何按它写的 HTTPS JSON 都是一个可用的源，不限于本仓库。
+- 分类不是配置项：条目里的 `category` 是自由文本，控制台按当前源里真实出现过的值生成筛选器，一个都没有就不显示这个下拉，也不会因此报错。
+- 索引缓存在 `state/plugins/market/<sha1(url)>.json`，内存 10 分钟；网络失败时回落磁盘缓存，页面标注「索引可能过期」。
+- 改了 `indexes` 下一次打开市场标签即生效，不需要重启。
 
 ## 工作区（`state/workspaces.json`）
 
@@ -352,24 +374,23 @@ AI **收藏**群友的表情、**发送**收藏表情时，桥接会先自己下
 
 - 会话档案里的 `workspace.id` 是显式绑定，`null` 表示跟随默认（`src/session/directory.mjs`）。
 - 控制台「会话与审批 → 工作区」登记/改名/设默认/删除；同页「会话映射 → 详情」给单个会话改绑。改绑会**退役旧执行体会话**，下一条消息在新目录重建。
-- 删除工作区只删登记、不删目录；还有会话显式绑定时返回 409 并列出会话。桥接内部会话（黑话学习、表情整理）用隐藏工作区，不出现在下拉里。
+- 删除工作区只删登记、不删目录；还有会话显式绑定时返回 409 并列出会话。桥接内部会话（插件 Agent 会话、表情整理）用隐藏工作区，不出现在下拉里。
 - 想换默认目录：先把新目录登记为工作区并设为默认，再把需要换的会话逐个改绑（或等它们在下一条消息重建）。不要手工改正在使用的会话的 `binding`。
 
 
 | 文件 | 内容 |
 | --- | --- |
 | `state/workspaces.json` | 工作区登记表（默认项与三类工作区），见上一节 |
-| `state/social/people.json`（+ `backups/`） | 人物库 |
-| `state/admin/audit.jsonl`（滚动 `.1`~`.5`） | 管理审计（哈希链） |
+| `state/plugins/people/people.json`（+ `backups/`） | 人物库（插件） |
+| `state/logs/audit/admin/audit.jsonl`（滚动 `.1`~`.5`） | 管理审计（哈希链） |
 | `state/admin/approval-seq.json` | 审批编号游标（编号跨重启不复用） |
 | `state/admin/requests.jsonl` | 请求（审批 / 提问）终态记录：编号、会话、类型、标题、详情、结论、应答者、时间；挂起项不落盘 |
 | `state/scheduler.json` |定时任务：总开关、默认时区、安全限制、任务列表、执行记录；0600 |
 | `state/silence-schedule.json` |定时静默：时间段、时区、静默期间的行为选项；0600 |
 | `state/sticker-describe-session.json` | 一键补表情说明用的专用会话 ID 与 preset；删掉会在下次使用时重建 |
-| `state/prompt-block-state.json` |各会话上次完整拿到的黑话表 / 表情块 / 平台话术 / 行为提示词指纹（只存指纹，不存正文）；删掉只会让下一次唤醒重新完整给 |
-| `state/prompt-budget.jsonl` | 唤醒提示词体量台账：一行一唤醒，记各段字符数与投递方式（`full` / `ref` / `omit`），4MB 轮转；控制台「注入块」页的统计行从这里读，可以随时删 |
-| `state/role-backups/` |「恢复默认人格」时，改过的那份角色卡先备份到这里（每个人格最多 10 份，0600）；可以随时删 |
+| `state/prompt-block-state.json` |各会话上次完整拿到的表情块 / 平台话术 / 行为提示词指纹（只存指纹，不存正文）；删掉只会让下一次唤醒重新完整给 |
+| `state/logs/traces/prompt-budget.jsonl` | 唤醒提示词体量台账：一行一唤醒，记各段字符数与投递方式（`full` / `ref` / `omit`），4MB 轮转；控制台「注入块」页的统计行从这里读，可以随时删 |
 | `state/upstream-seen.json` |最后一次收到 QQ 事件包的时间（每分钟最多写一次），桥接停过之后用来发现断档、补收错过的消息；可以随时删 |
-| `state/current-role.json` | 当前人格与手动静默：`{ role, mode }`；可选的 `byKey` 按会话单独设置人格卡，值为人格名、外部引用 `provider:id`（如 `soulkit:saren`）或 `null`（这个会话不挂卡），不在里面的会话用全局 `role`。读的时候人格值与会话 key 都重新校验（本地名与 `provider:id` 走 `safeRoleValue`）；建议在控制台「人格与角色 → 按会话设置人格」或 QQ 里 `/role` 改 |
+| `state/current-role.json` | 全局人格与静默状态。普通卡存于 `roles/`，会话覆盖见 `state/sessions/`。控制台或 `/role` 可指定一张卡、明确关闭或跟随默认。 |
 | `state/role-seen.json` |每个会话读到的角色卡版本（只存会话 ID 与指纹，不存内容）；删掉只会让各会话下一次唤醒再收到一次当前角色卡；**重置会话（`/reset`、`/new` 或控制台按钮）与自动压缩都会忘掉该记录**，所以重置之后的下一次唤醒会重新注入一次整张卡，而不是让新上下文裸奔；0600 |
-| `state/persona-cache/<provider>/<id>.json` | 外部人格 provider 的卡片正文缓存（本地卡不建此文件）；provider 离线时沿用旧缓存，新版正文在下一次刷新时覆盖；可随时删，代价是离线期间可能取不到卡 |
+| `state/role-refs.json` | 普通卡名称、文件标识与稳定引用。无人格正文。详见 [人格卡管理](../spec/PERSONA_PROVIDER.md)。 |

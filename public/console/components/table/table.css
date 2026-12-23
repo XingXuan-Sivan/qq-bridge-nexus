@@ -34,7 +34,7 @@
   vertical-align: bottom;
 }
 
-/* 长文本摘要：两行截断，全文放 title（审批详情、黑话含义/用法这类列共用）。
+/* 长文本摘要：两行截断，全文放 title（审批详情、长文本备注这类列共用）。
    通过 class 显式选用，不影响其它列的换行行为。 */
 .cell-clamp {
   display: -webkit-box;
@@ -45,7 +45,8 @@
 }
 
 /* 分组可折叠表格（groupedTableHtml + initGroupedTables）：
-   组头是整行 colspan 的一行，可点/可回车；子行用 hidden 属性显隐（base.css 兜底 display:none）。 */
+   组头是整行 colspan 的一行，可点/可回车；子行用 hidden 属性显隐（base.css 兜底 display:none）。
+   展开/收起的行高动画见下方「可折叠行的行内动画」。 */
 .table-wrap tr.group-row {
   cursor: pointer;
   user-select: none;
@@ -73,7 +74,7 @@
   width: 16px;
   height: 16px;
   margin-left: auto;
-  transition: transform 0.18s ease;
+  transition: transform var(--fold-dur) var(--fold-ease);
 }
 .table-wrap .caret::before,
 .table-wrap .caret::after {
@@ -107,6 +108,37 @@
 }
 .table-wrap tr.group-child td:first-child {
   padding-left: 28px;
+}
+
+/* ---------- 可折叠行的行内动画（分组表子行 / 树表子行） ----------
+   行高由单元格内容撑开，`<tr>` 自己过渡不了；所以 components/collapse 的 foldTable()
+   在折叠前把每个单元格的内容包进 .fold-clip，由这里过渡「内容高度 + 单元格内边距」：
+   .is-folding 是整段动画（裁掉超出内容），.is-folded 是收起态（内容高度 0），
+   撤掉 .is-folded 就长回自然高度。内边距用行内样式写到 0（页面常按 #id 加 td 内边距，
+   类选择器盖不住）。时长与缓动只取 tokens.css 的 --fold-dur / --fold-ease。 */
+.table-wrap tr.fold-row td,
+.table-wrap tr.fold-row td > .fold-clip {
+  transition:
+    height var(--fold-dur) var(--fold-ease),
+    padding-top var(--fold-dur) var(--fold-ease),
+    padding-bottom var(--fold-dur) var(--fold-ease);
+}
+.table-wrap tr.fold-row td > .fold-clip {
+  /* 让 height: 0 ↔ auto 可以插值（Chrome 129+）；不支持时 foldTable 直接切换，不留半截动画。 */
+  interpolate-size: allow-keywords;
+}
+/* 只在动画期间裁切：静态时保持可溢出，展开后里面的开关/按钮焦点环不会被切掉。 */
+.table-wrap.is-folding tr.fold-row td > .fold-clip {
+  overflow: hidden;
+}
+.table-wrap.is-folded tr.fold-row td > .fold-clip {
+  height: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .table-wrap tr.fold-row td,
+  .table-wrap tr.fold-row td > .fold-clip {
+    transition: none;
+  }
 }
 
 /* ---------- 完整表格（dataTableHtml）：工具栏 + 表体 + 分页 ----------
@@ -292,3 +324,73 @@
 .table-wrap .field-hint {
   margin: 0;
 }
+
+/* 树形表首列：页面声明的首列宽度是默认值（table.js 把它写成单元格 min-width），
+   展开出更长的路径时列宽自动加长，收起子树后回到默认值；不声明就按内容自适应。
+   隐藏行是 display:none，不参与自动布局；其余列的声明宽度照旧生效。 */
+.data-table--tree .table-wrap table {
+  table-layout: auto;
+}
+.data-table--tree .table-wrap th:first-child,
+.data-table--tree .table-wrap td:first-child {
+  width: 1%;
+  white-space: nowrap;
+}
+
+/* 树形表：缩进与展开箭头只影响第一列，其余列仍按表格对齐。 */
+.data-table--tree .tree-cell {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.data-table--tree tr[data-depth="2"] .tree-cell { padding-left: 18px; }
+.data-table--tree tr[data-depth="3"] .tree-cell { padding-left: 36px; }
+.data-table--tree tr[data-depth="4"] .tree-cell { padding-left: 54px; }
+.data-table--tree .tree-toggle {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  appearance: none;
+  -webkit-appearance: none;
+}
+/* 与 .table-wrap .caret 同一套：16×16、两根 6×1.6 短杆；收起朝右，展开朝下。 */
+.data-table--tree .tree-caret {
+  position: relative;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  transform: rotate(-90deg);
+  transition: transform var(--fold-dur) var(--fold-ease);
+}
+.data-table--tree .tree-caret::before,
+.data-table--tree .tree-caret::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 6px;
+  height: 1.6px;
+  margin-top: 1.3px;
+  border-radius: 1px;
+  background: var(--muted);
+  transform-origin: 0 50%;
+}
+.data-table--tree .tree-caret::before { transform: rotate(-135deg); }
+.data-table--tree .tree-caret::after { transform: rotate(-45deg); }
+.data-table--tree .tree-toggle[aria-expanded="true"] .tree-caret { transform: rotate(0deg); }
+.data-table--tree .tree-toggle:hover { color: var(--text); background: none; }
+.data-table--tree .tree-toggle:hover .tree-caret::before,
+.data-table--tree .tree-toggle:hover .tree-caret::after { background: currentColor; }
+.data-table--tree .tree-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.data-table--tree .tree-spacer { flex: none; width: 16px; }
+.data-table--tree .tree-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.data-table--tree tr[hidden] { display: none; }

@@ -36,7 +36,7 @@ registerGroup('qq', {
       requires: ['sendPoke'],
       params: {
         targetUserId: z.union([z.string(), z.number()]).optional()
-          .describe('要拍的群友 QQ 号（群聊必填；私聊可选，默认拍当前私聊对象）。可从 get_member（op=get_active_members）或 inbox_snapshot（op=snapshot） 的 userId 取')
+          .describe('要拍的群友 QQ 号（群聊必填；私聊可选，默认拍当前私聊对象）。可从成员列表工具或 inbox_snapshot（op=snapshot）的 userId 取')
       },
       call: ({ [KEY]: key, targetUserId }) => ({
         path: '/api/socialV2/send-poke',

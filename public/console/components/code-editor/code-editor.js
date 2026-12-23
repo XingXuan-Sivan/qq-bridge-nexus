@@ -6,14 +6,6 @@
 
 const LABELS = { yaml: 'YAML', json: 'JSON', text: '文本' };
 
-function cm() {
-  return window.ConsoleCM || null;
-}
-
-function cspNonce() {
-  return document.querySelector('meta[name="csp-nonce"]')?.content || '';
-}
-
 function editorTheme(CM) {
   return CM.EditorView.theme({
     // 背景色由宿主 .code-editor 提供：CM 的选区层是 z-index:-2 的子元素，
@@ -60,7 +52,7 @@ function editorHighlight(CM) {
 }
 
 function createFallback(container, { value, language, readOnly, onChange }) {
-  const area = document.createElement('textarea');
+  const area = container.ownerDocument.createElement('textarea');
   area.className = 'code-editor-fallback';
   area.spellcheck = false;
   area.value = String(value ?? '');
@@ -96,16 +88,18 @@ export function mountCodeEditor(container, {
   onChange = null,
 } = {}) {
   if (!container) throw new Error('mountCodeEditor: container 不能为空');
-  const root = document.createElement('div');
+  // 插件弹窗打开时会移到宿主页面。编辑器、选区和动态样式都要使用挂载点所属文档。
+  const doc = container.ownerDocument;
+  const root = doc.createElement('div');
   root.className = 'code-editor';
   if (height) root.style.setProperty('--code-editor-height', height);
   root.dataset.language = language;
   container.replaceChildren(root);
 
-  const CM = cm();
+  const CM = doc.defaultView?.ConsoleCM;
   if (!CM?.EditorView) return createFallback(root, { value, language, readOnly, onChange });
 
-  const body = document.createElement('div');
+  const body = doc.createElement('div');
   body.className = 'code-editor-body';
   root.appendChild(body);
 
@@ -122,7 +116,7 @@ export function mountCodeEditor(container, {
       if (update.docChanged) onChange?.(update.state.doc.toString());
     }),
   ];
-  const nonce = cspNonce();
+  const nonce = doc.querySelector('meta[name="csp-nonce"]')?.content;
   if (nonce) extensions.push(CM.EditorView.cspNonce.of(nonce));
 
   const view = new CM.EditorView({
@@ -172,7 +166,7 @@ export function mountCodeEditor(container, {
 export function attachTextareaEditor(textarea, { language = 'yaml', height = '', readOnly = false } = {}) {
   if (!textarea) return null;
   if (textarea.dataset.codeEditorAttached === '1') return textarea._codeEditorHandle || null;
-  const host = document.createElement('div');
+  const host = textarea.ownerDocument.createElement('div');
   host.className = 'code-editor-host';
   textarea.parentNode.insertBefore(host, textarea);
   textarea.hidden = true;

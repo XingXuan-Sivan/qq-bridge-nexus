@@ -3,11 +3,13 @@
 ## 离线回归（不需要 QQ、SnowLuma、DSH 或网络）
 
 ```powershell
-npm run test:audit      # 133 个脚本：原版与各版本新增的离线回归，清单见 scripts/test-audit.mjs；macOS 上 test-console-encoding 是已知失败（只适用于 Windows）
+npm run test:audit      # 离线回归，脚本清单及平台条件见 scripts/test-audit.mjs
 npm run test:v030       # 只跑 v0.3.0 的四个新测试
 ```
 
 ### 执行策略
+
+新解压的目录可以在创建配置前运行离线审计和 `npm run test:mcp-servers`。若尚无 `config.json`，MCP 探测会在临时目录使用随包的示例配置。已有部署按现有配置核对工具列表。
 
 套件默认并发 4 跑（`--jobs N` 调并发，`--serial` 退回串行），每个脚本的输出先收进内存：
 通过的只回一行 `ok <脚本> (<ms>)`，失败才整段回放并汇总到最后一行的「失败：…」。

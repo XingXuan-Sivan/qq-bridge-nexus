@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
+import { mcpProbeRoot } from './lib/mcp-probe-root.mjs';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import groups from '../src/actions/groups/index.mjs';
@@ -24,23 +25,15 @@ import '../src/user-side/adapters/qq/actions.mjs';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 
-const ACTIVE_PLATFORM = (() => {
-  try {
-    return JSON.parse(read('config.json').replace(/^\uFEFF/, '')).platforms.active.user;
-  } catch {
-    return 'qq';
-  }
-})();
+const serverRoot = mcpProbeRoot(ROOT);
+const config = JSON.parse(fs.readFileSync(path.join(serverRoot, 'config.json'), 'utf8').replace(/^\uFEFF/, ''));
+const ACTIVE_PLATFORM = config.platforms.active.user;
 
 // 插件市场那一对受 plugins.market.tools 控制：关掉就不出现在工具面，期望集合按 config 收窄。
-const MARKET_TOOLS = (() => {
-  try {
-    const tools = JSON.parse(read('config.json').replace(/^\uFEFF/, '')).plugins?.market?.tools ?? {};
-    return { plugin_market: tools.search !== false, plugin_install: tools.install === true };
-  } catch {
-    return { plugin_market: true, plugin_install: false };
-  }
-})();
+const MARKET_TOOLS = {
+  plugin_market: config.plugins?.market?.tools?.search !== false,
+  plugin_install: config.plugins?.market?.tools?.install === true,
+};
 
 // bridge：与平台无关的通用工具。平台 server：核心 7 组 + 平台动作组 + 只读探活 status
 // （拍一拍/表情包是平台动作组，平台 server 起来时先装用户平台侧注册表再读动作表）。
@@ -54,8 +47,8 @@ const PLATFORM_TOOLS = ['status', ...groupsOf('qq').map((group) => group.key)].s
 async function withServer(script, run) {
   const transport = new StdioClientTransport({
     command: process.execPath,
-    args: [path.join(ROOT, script)],
-    cwd: ROOT,
+    args: [path.join(serverRoot, script)],
+    cwd: serverRoot,
     stderr: 'pipe',
   });
   const client = new Client({ name: 'security-audit-probe', version: '0.0.0' });

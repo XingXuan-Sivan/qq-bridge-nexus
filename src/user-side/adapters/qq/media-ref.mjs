@@ -2,6 +2,21 @@ import { makeMediaRef } from '../../../media/types.mjs';
 
 const asText = value => String(value ?? '');
 
+/** 合并转发的字段可能用别名，先统一再复用普通消息的媒体解析。 */
+export function forwardSegmentMedia(seg) {
+  if (!seg || typeof seg !== 'object') return null;
+  const d = seg.data && typeof seg.data === 'object' ? seg.data : {};
+  return mediaRefFromSegment({
+    type: seg.type,
+    data: {
+      ...d,
+      file: d.file ?? d.file_id ?? d.filename,
+      url: d.url ?? d.src,
+      id: d.id ?? d.face_id,
+    },
+  });
+}
+
 export function mediaRefFromSegment(seg, ctx = {}) {
   if (!seg || typeof seg !== 'object') return null;
   const type = asText(seg.type).trim();

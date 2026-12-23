@@ -374,10 +374,13 @@ if (want('repo')) {
   }
 
   // ── 1d. 桥接侧不变式 ────────────────────────────────────────────────────
-  const cfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8'));
+  // 新解压的发行包尚未配置。只在仓库自检时允许读取随包示例，不生成或覆盖本机配置。
+  const configFile = LAYER === 'repo' && !fs.existsSync(path.join(ROOT, 'config.json'))
+    ? 'config.example.json' : 'config.json';
+  const cfg = JSON.parse(fs.readFileSync(path.join(ROOT, configFile), 'utf8'));
   // 配置 v2：模型类选项在 platforms.agents.<active>.options，经扁平视图读。
   const { agentPlatform } = configViews(cfg);
-  check('repo', 'config.json 当前 Agent 平台的 model = deepseek-flash', agentPlatform.model === 'deepseek-flash', `当前 ${agentPlatform.model}`);
+  check('repo', `${configFile} 当前 Agent 平台的 model = deepseek-flash`, agentPlatform.model === 'deepseek-flash', `当前 ${agentPlatform.model}`);
   const bridgeSrc = fs.readFileSync(path.join(ROOT, 'src/bridge-runtime.js'), 'utf8');
   const bridgeCode = stripComments(bridgeSrc);
   // P1 起安装逻辑在 DSH 平台适配器里，setup-dsh.mjs 只是转发壳；断言必须盯真实现。

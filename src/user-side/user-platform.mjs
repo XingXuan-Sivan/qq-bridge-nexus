@@ -73,6 +73,11 @@ export function userPlatformMediaSeeds(deps = {}) {
   return builtinUserPlatformMediaSeeds(deps);
 }
 
+/** 转发原始段交给来源平台。平台未注册或不支持时，只保留节点文本。 */
+export function forwardSegmentMedia(segment, id = '') {
+  return registryUserPlatform(id)?.forwardSegmentMedia?.(segment) ?? null;
+}
+
 /**
  * 启动某个用户实例的入站（C3）。`context` 原样交给平台的 `connect()`：
  * `{signal, onEvent, onStatus}`；返回 `{close}`。

@@ -19,7 +19,7 @@
 import { oneBotSendCall, ONEBOT_CONVERSATIONS } from './onebot.mjs';
 import { qqBackendLabel, qqBackendFromVersionInfo } from './qq-backend-label.js';
 import { sendOneBotAction, setOneBotBackend, resetOneBotBackend } from './transport.mjs';
-import { setOneBotClient, resetOneBotClient } from './connection.mjs';
+import { oneBotClient, setOneBotClient, resetOneBotClient } from './connection.mjs';
 import { primitives, primitiveHandler, probeBackend, respondRequest } from './primitives.mjs';
 import './actions.mjs';
 // 收藏表情的本地知识库与补说明任务：属于这个平台的资源，内核只经 src/user-side/behavior.mjs 取行为对象。
@@ -94,10 +94,21 @@ export const describeBackend = qqBackendLabel;
 /**
  * 中立的媒体取数/定位（核心 `src/media/` 只认这两个契约）。
  *
- * 入参是桥接侧的运行期依赖（`getImage`/`fetchBuffer`/`readLocalFile`/路径判定），
- * 由装配点在启动时传一次；适配器自己不持有连接，也不读配置。
+ * 桥接注入受控读取和路径判定。网关动作每次取当前连接，重连后不用重建媒体管线。
  */
-export const mediaSeeds = qqMediaSeeds;
+export function mediaSeeds(deps = {}) {
+  function client() {
+    const current = oneBotClient();
+    if (!current) throw new Error('QQ 媒体暂不可用，连接尚未就绪');
+    return current;
+  }
+  return qqMediaSeeds({
+    getImage: args => client().getImage(args),
+    request: (action, params) => client().request(action, params),
+    ...deps,
+  });
+}
+export { forwardSegmentMedia } from './media-ref.mjs';
 export { qqResolver, qqLocator, isSafeImageFileRef, emojiCdnCandidates, emojiIdFromFileName };
 
 /** 控制台与静态校验用的描述（B7 会把它变成 /api/platforms 的响应）。 */

@@ -10760,6 +10760,7 @@ let mediaSweepTimer = null;
     const waitMs = level === 1 ? FORWARD_MAIN_WAIT_MS : FORWARD_NESTED_WAIT_MS;
     const data = await forwardRawCache.get(id, { waitMs });
     const formatted = formatForwardResponse(data, {
+      platform: platformOfKey(key),
       maxMessages: cfg.forward.maxMessages,
       maxCharsPerMessage: cfg.forward.maxCharsPerMessage,
       remainingChars: budget.remaining,
@@ -15665,8 +15666,6 @@ let mediaSweepTimer = null;
     if (mediaRuntimeState) return mediaRuntimeState;
     // 平台自己申报「这份媒体怎么取、本机有没有现成字节」；核心只收 resolver/locator。
     const platformMedia = userPlatformMediaSeeds({
-      getImage: (args) => bot.getImage(args),
-      request: (action, params) => bot.request(action, params),
       fetchBuffer: safeFetchBytes,
       isSafePath: (file) => isSafeLocalMediaPath(file),
       exists: (file) => fs.existsSync(file),

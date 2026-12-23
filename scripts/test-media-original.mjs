@@ -9,6 +9,38 @@ import { createInbox } from '../src/inbox/index.mjs';
 import { createMediaRegistry } from '../src/media/registry.mjs';
 import { qqMediaSeeds } from '../src/user-side/adapters/qq/media.mjs';
 import { mediaRefFromSegment } from '../src/user-side/adapters/qq/media-ref.mjs';
+import { configureUserPlatformInbound, userPlatformMediaSeeds } from '../src/user-side/user-platform.mjs';
+import { formatForwardResponse } from '../src/forward.js';
+
+test('转发附件按会话平台解析，不会拿另一个平台的段去查 QQ', () => {
+  const data = [{ message: [{ type: 'image', data: { file_id: 'x.jpg', src: 'https://example.org/file' } }] }];
+  const read = platform => formatForwardResponse(data, { platform }).messages[0].media;
+  const [image] = read('qq');
+  assert.equal(image.ref.file, 'x.jpg');
+  assert.equal(image.ref.url, 'https://example.org/file');
+  assert.deepEqual(read('unregistered') ?? [], []);
+});
+
+test('媒体组件在取数时使用当前连接，重连后原组件仍能取文件和图片', async t => {
+  let client;
+  configureUserPlatformInbound(() => client);
+  t.after(() => configureUserPlatformInbound(null));
+  const { resolvers } = userPlatformMediaSeeds({ fetchBuffer: async () => assert.fail('意外联网') });
+  const resolver = resolvers.find(r => r.platform === 'qq');
+  client = { request: async (action, params) => {
+    assert.equal(action, 'get_file');
+    assert.equal(params.file_id, 'a');
+    return { data: { base64: Buffer.from('file').toString('base64') } };
+  } };
+  const file = await resolver.resolve({ kind: 'file', ref: { fileId: 'a' } });
+  assert.equal(file.bytes?.toString(), 'file');
+  client = { getImage: async ({ file }) => {
+    assert.equal(file, 'x.jpg');
+    return { base64: Buffer.from('image').toString('base64') };
+  } };
+  const image = await resolver.resolve({ kind: 'image', ref: { file: 'x.jpg' } });
+  assert.equal(image.bytes?.toString(), 'image');
+});
 
 test('重启后按会话找回同名附件，来源不随快照流出，保存不覆盖', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'media-access-'));

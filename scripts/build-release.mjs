@@ -73,7 +73,8 @@ function listFiles() {
 // 只给新安装分发两张示例卡。运行目录内的其他人格属于用户。
 const starterRoles = ['roles/小鲸鱼.md', 'roles/傲娇助手.md'];
 const { source, files: candidates } = listFiles();
-const files = candidates.filter((f) => !f.startsWith('retired-plugins/')
+const files = candidates.filter((f) => !EXCLUDE_PREFIXES.some(prefix => f.startsWith(prefix))
+  && !f.startsWith('retired-plugins/')
   && (!f.startsWith('roles/') || f === 'roles/README.md' || starterRoles.includes(f)));
 const bad = files.filter((f) => FORBIDDEN.some((re) => re.test(f)));
 if (bad.length) {

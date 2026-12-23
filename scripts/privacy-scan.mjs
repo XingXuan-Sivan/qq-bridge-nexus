@@ -265,7 +265,11 @@ function isExample(file, value, rule) {
     case 'public/console/pages/mcp/page.js': return value === 'secret:authorization';
     case 'public/console/components/form/form.js': return value === 'password: passwordField';
     case 'public/console/components/code-editor/vendor/codemirror.js': return value === 'cm-completionListIncompleteBottom';
-    case 'builtin-plugins/soulkit-memory/index.mjs': return value === 'secret = ctx.state.read';
+    case 'builtin-plugins/soulkit-memory/index.mjs':
+      return value === 'secret = ctx.state.read' || value === 'Secret:stored.aliasSecret';
+    case 'src/bridge-runtime.js':
+      return value === 'accessToken: cfg.userPlatform' || value === 'accessToken: cfg.userPlatform.accessToken'
+        || value === 'apiKey = stored.apiKey';
     case 'scripts/dsh-auth-suite.mjs': return value === 'secret = readBrowserSessionSecret';
     default: return false;
   }

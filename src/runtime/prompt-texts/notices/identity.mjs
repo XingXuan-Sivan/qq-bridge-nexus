@@ -65,4 +65,3 @@ export function scheduledDirectText({ task, name, when, instruction }) {
 export function adminHelpTitle() {
   return fill('identity.adminHelpTitle', '管理通道命令（由桥接直接执行，不经过 AI）');
 }
-

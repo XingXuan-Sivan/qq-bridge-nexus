@@ -17,7 +17,7 @@ export function printOperatorReply(row, stream = process.stdout) {
   const role = safeLine(row?.role, 32);
   const text = safeLine(row?.text, 160);
   if (!role || !text || !stream?.isTTY || stream.destroyed || stream.writableNeedDrain) return;
-  try { stream.write('【本地角色回应 · ' + role + '】' + text + '\n'); } catch { /* 终端不可用不影响对话 */ }
+  try { stream.write('[本地角色回应 · ' + role + '] ' + text + '\n'); } catch { /* 终端不可用不影响对话 */ }
 }
 
 export function createOperatorReplies({ host = process, now = Date.now } = {}) {

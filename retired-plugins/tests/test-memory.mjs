@@ -64,4 +64,3 @@ test('记忆插件：写入一条话题后能渲染进提示词，状态接口�
   assert.equal(state.json.ok, true);
   await kernel.shutdown();
 });
-

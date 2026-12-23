@@ -195,7 +195,7 @@ test('本地回应只保留 5 分钟的 12 条，凭据、路径和终端转义�
     for (let i=0;i<13;i++) replies.note({role:'测试角色',text:answer+i});
     assert.equal(replies.read().length,12);
     assert.equal(printed.length,13);
-    assert.ok(printed.at(-1).includes(answer+'12'));
+    assert.equal(printed.at(-1), '[本地角色回应 · 测试角色] ' + answer + '12\n');
     printOperatorReply(replies.read()[0],{ ...stream, isTTY:false });
     assert.equal(printed.length,13);
     at += 300_000;

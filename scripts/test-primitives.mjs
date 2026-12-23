@@ -174,6 +174,174 @@ test('历史消息：群/私聊落到不同动作，成功判据收在适配器�
   }
 });
 
+test('历史补收只接纳同一会话和账号的来信，使用可信账号补足缺失的 self_id', async () => {
+  const log = [];
+  const row = { user_id: 12, message: [{type:'at', data:{qq:'999'}}, {type:'reply', data:{id:-3}}] };
+  const page = messages => ({ status:'ok', retcode:0, data:{messages} });
+  setOneBotClient(() => fakeClient(log, {
+    get_group_msg_history: page([
+      {...row, message_id:1}, {...row, message_id:2, group_id:4, self_id:0},
+      {...row, message_id:3, group_id:5}, {...row, message_id:4, user_id:999},
+      {...row, message_id:5, self_id:888}, {...row, message_id:6, message_type:'private'},
+      {...row, message_id:7, post_type:'message_sent'},
+    ]),
+    get_friend_msg_history: page([
+      {...row, message_id:8, target_id:999}, {...row, message_id:9, user_id:13},
+      {...row, message_id:10, sender:{user_id:999}}, {...row, message_id:11, target_id:888},
+      {...row, message_id:12, group_id:4}, {...row, message_id:13, sender:{user_id:13}},
+    ]),
+  }));
+  try {
+    const history = (type,id) => qq.primitiveHandler({name:'history.get', params:{conversation:{type,id}, selfId:'999'}});
+    const {messages} = await history('group','4');
+    assert.deepEqual(messages.map(e => e.message.id), ['1','2']);
+    assert.deepEqual(messages.map(e => [e.self.id, e.conversation.id]), [['999','4'],['999','4']]);
+    assert.deepEqual(messages[0].message.segments.map(s => s.type), ['mention','reply']);
+    assert.equal(messages[0].message.segments[1].data.messageId, '-3');
+    const direct = await history('private','12');
+    assert.deepEqual(direct.messages.map(e => [e.message.id,e.sender.id,e.conversation.id]), [['8','12','12']]);
+    assert.deepEqual(log.map(c => c.params), [{ group_id:4, count:100 }, {user_id:12, count:100}]);
+  } finally { resetOneBotClient(); }
+});
+
+test('补收整页归属不明报告失败，本人整页允许空结果，零 id 不伪造成有效消息', async () => {
+  const read = (messages, selfId = '999') => {
+    setOneBotClient(() => fakeClient([], {
+      get_friend_msg_history: {status:'ok', retcode:0, data:{messages}},
+    }));
+    return qq.primitiveHandler({name:'history.get', params:{conversation:{type:'private',id:'12'}, selfId}});
+  };
+  try {
+    await assert.rejects(read(null), /缺少消息列表/);
+    await assert.rejects(read([{message_id:9, user_id:13}]), /归属/);
+    await assert.rejects(read([{message_id:9, self_id:999}], null), /归属/);
+    assert.deepEqual((await read([{message_id:8, user_id:999}])).messages, []);
+    const {messages} = await read([{message_id:0, user_id:12}, {message_id:7, user_id:12}]);
+    assert.deepEqual(messages.map(m => m.message.id), [undefined, '7']);
+    const normal = await read([{message_id:10, post_type:'message_sent', user_id:999, target_id:12}], null);
+    assert.deepEqual(normal.messages.map(m => [m.sender.id, m.conversation.id]), [['999', '12']]);
+  } finally { resetOneBotClient(); }
+});
+
+test('SnowLuma 私聊补收 UID 未解析时同连接同账号合并预热，保留原失败，由下一轮重试', async () => {
+  const log = [];
+  const failed = { status: 'failed', retcode: 1200, wording: 'failed to resolve UID for UIN 12' };
+  let available = false;
+  const replies = {
+    get_version_info: { status: 'ok', retcode: 0, data: { app_name: 'SnowLuma' } },
+    get_friend_msg_history: () => available
+      ? { status: 'ok', retcode: 0, data: { messages: [{user_id: 12, message_id: 5}] } } : failed,
+    get_friend_list: async () => { throw new Error('刷新失败，不可覆盖原故障'); },
+  };
+  const read = selfId => qq.primitiveHandler({ name: 'history.get', params: {
+    selfId, conversation: { type: 'private', id: '12' }, count: 3,
+  } });
+  const expectFailure = selfId => assert.rejects(read(selfId), { message: 'get_friend_msg_history 失败：' + failed.wording });
+  const refreshes = () => log.filter(c => c.action === 'get_friend_list').length;
+  try {
+    for (const index of [0, 1]) {
+      const c = fakeClient(log, replies);
+      if (index === 1) {
+        const request = c.request;
+        c.request = (action, ...args) => {
+          if (action !== 'get_friend_list') return request(action, ...args);
+          log.push({ action });
+          throw new Error('连接已关闭');
+        };
+      }
+      setOneBotClient(() => c);
+      await qq.probeBackend();
+      await Promise.all([expectFailure('999'), expectFailure('999')]);
+      await expectFailure('999');
+      assert.equal(refreshes(), 2 * index + 1);
+      await expectFailure('998');
+      assert.equal(refreshes(), 2 * index + 2);
+    }
+    assert.equal(log.filter(c => c.action === 'get_friend_msg_history').length, 8);
+    available = true;
+    const { messages } = await read('999');
+    assert.deepEqual(messages.map(m => [m.sender.id, m.self.id, m.message.id]), [['12', '999', '5']]);
+    assert.equal(refreshes(), 4);
+  } finally { resetOneBotClient(); }
+});
+
+test('非补收、非 SnowLuma、非本次数字对端的 UID 错误不额外读取好友列表', async () => {
+  const log = [];
+  const failed = { status: 'failed', retcode: 1200, wording: 'failed to resolve UID for UIN 12' };
+  let name = 'NapCat.Onebot';
+  const c = fakeClient(log, {
+    get_version_info: () => ({ status: 'ok', retcode: 0, data: { app_name: name } }),
+    get_friend_msg_history: failed, get_group_msg_history: failed,
+    get_friend_list: { status: 'ok', retcode: 0, data: [{ user_id: 12 }] },
+  });
+  const read = (selfId, type = 'private', id = '12') => assert.rejects(
+    qq.primitiveHandler({ name: 'history.get', params: { selfId, conversation: { type, id } } }),
+    { message: (type === 'group' ? 'get_group_msg_history' : 'get_friend_msg_history') + ' 失败：' + failed.wording },
+  );
+  setOneBotClient(() => c);
+  try {
+    await read('999');
+    await qq.probeBackend();
+    await read('999');
+    name = 'SnowLuma';
+    await qq.probeBackend();
+    await read();
+    await read('0');
+    await read('999', 'group');
+    await read('999', 'private', '123');
+    failed.wording += ': no fetcher';
+    await read('999');
+    failed.wording = 'failed to resolve UID for UIN abc';
+    await read('999', 'private', 'abc');
+    assert.equal(log.some(c => c.action === 'get_friend_list'), false);
+    failed.wording = 'failed to resolve UID for UIN 12';
+    await read('999');
+    assert.equal(log.filter(c => c.action === 'get_friend_list').length, 1, '好友列表成功也不能代替历史结果');
+  } finally { resetOneBotClient(); }
+});
+
+test('历史字符串恢复 OneBot 指向段，转义文字和数组内手输文本不能生成指向', async () => {
+  const literal = '[CQ:at,qq=999]';
+  const rows = [
+    {message:'[CQ:reply,id=-7][CQ:at,qq=999,name=朋友] 早上好'},
+    {message:'&#91;CQ:at,qq=999&#93; &amp;#91;CQ:reply,id=3&amp;#93;'},
+    {message:[{type:'text',data:{text:literal}}],raw_message:literal},
+    {message:'[CQ:at,qq=999,qq=777][CQ:reply,id=bad]'},
+  ].map((row, n) => ({...row, message_id:n+1, user_id:12}));
+  setOneBotClient(() => fakeClient([], {
+    get_group_msg_history:{status:'ok',retcode:0,data:{messages:rows}},
+  }));
+  try {
+    const {messages} = await qq.primitiveHandler({name:'history.get', params:{
+      conversation:{type:'group',id:'4'}, selfId:'999',
+    }});
+    assert.deepEqual(messages[0].message.segments.map(s=>s.type), ['reply','mention','text']);
+    assert.equal(messages[0].message.segments[0].data.messageId, '-7');
+    assert.equal(messages[0].message.segments[1].data.target, '999');
+    assert.equal(messages[1].message.text, literal + ' &#91;CQ:reply,id=3&#93;');
+    for (const event of messages.slice(1)) assert.deepEqual(event.message.segments.map(s=>s.type), ['text']);
+  } finally { resetOneBotClient(); }
+});
+
+test('普通历史读取可以看到本人发言，私聊引用按实际对端归属', async () => {
+  const outgoing = { message_type:'private', self_id:999, user_id:999, target_id:12, sender:{user_id:999},
+    message_id:-4, message:[{type:'text',data:{text:'原回复'}}] };
+  setOneBotClient(() => fakeClient([], {
+    get_friend_msg_history:{status:'ok', retcode:0, data:{messages:[outgoing]}},
+    get_msg:{status:'ok', retcode:0, data:outgoing},
+  }));
+  try {
+    const read = async selfId => qq.primitiveHandler({name:'history.get',params:{
+      conversation:{type:'private',id:'12'}, selfId,
+    }});
+    const [own] = (await read()).messages;
+    assert.deepEqual([own.sender.id, own.conversation.id], ['999','12']);
+    assert.deepEqual((await read('999')).messages, []);
+    const {event} = await qq.primitiveHandler({name:'message.get',params:{messageId:'-4'}});
+    assert.deepEqual([event.sender.id,event.conversation.id], ['999','12']);
+  } finally { resetOneBotClient(); }
+});
+
 test('按 id 取消息：message.get 返回统一事件，取不到时给 null', async () => {
   const log = [];
   setOneBotClient(() => fakeClient(log, {

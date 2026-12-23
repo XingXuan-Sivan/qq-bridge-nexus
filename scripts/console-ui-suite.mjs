@@ -294,6 +294,12 @@ try {
     await navigate('operations');
     if (!original) {
       assert.deepEqual(await page.locator('#opsTabs [data-tab]').allTextContents(), ['日志','对话','运维操作']);
+      await page.locator('#opsReplies summary').filter({hasText:'今天这本书真好看'}).waitFor();
+      await page.click('#opsReplies summary');
+      assert.equal(await page.locator('#opsReplies img').count(),0);
+      assert.match(await page.locator('#opsReplies li').innerText(),/测试角色.*<img src=x>/);
+      assert.ok(!(await page.locator('#opsReader').innerText()).includes('今天这本书真好看'));
+      await page.click('#opsReplies summary');
       await page.click('#opsReader [data-act=settings]');
       await page.waitForFunction(()=>document.querySelector('#logSettings .log-stat')?.textContent.includes('state/logs/nexus'));
       assert.ok(await page.locator('#logSettings .modal-foot [data-act=save]').isVisible());
@@ -381,6 +387,7 @@ try {
       await page.click('#logFilters [data-act=reset]');
       await page.waitForSelector('#opsReader .terminal .terminal-line');
       await page.click('#opsTabs [data-tab=conversations]');
+      assert.equal(await page.locator('#opsReplies li').count(),0);
       await page.click('#conversationList [data-preview]');
       const preview = page.locator('#conversationPreview');
       await preview.getByText('<img src=x> 消息 49',{exact:true}).waitFor();
@@ -2173,10 +2180,19 @@ try {
         type:'memory', title:i + ' 这是一条比较长的记忆标题', ref:i.toString(16).padStart(64,'0'),
       }));
       const edges = nodes.slice(1).map((_,i) => ({source:i+1, target:Math.floor(i/7)}));
-      await tab.route('**/plugin-api/soulkit-memory/graph', route => route.fulfill({json:{role,nodes,edges,folder:'vault/role01',counts:{memory:nodes.length}}}));
+      let release;
+      const graphReady = new Promise(resolve=>{release=resolve;});
+      await tab.route('**/plugin-api/soulkit-memory/graph', async route => {
+        await graphReady;
+        return route.fulfill({json:{role,nodes,edges,folder:'vault/role01',counts:{memory:nodes.length}}});
+      });
       await tab.goto(fixture.url + '/roles.html');
       await tab.click('[data-tab=graph]');
+      await tab.waitForSelector('#owner option',{state:'attached'});
+      try { assert.equal(await tab.locator('#refresh').isDisabled(),true); }
+      finally { release(); }
       await tab.waitForSelector('#scene canvas');
+      assert.equal(await tab.locator('#refresh').isEnabled(),true);
       await tab.evaluate(async () => {
         for (let i=0; i<3; i++) await new Promise(requestAnimationFrame);
       });
@@ -2539,6 +2555,35 @@ try {
     assert.equal(await page.locator('#pbPreviewReason option[value="proactive"]').count(), 1);
     assert.equal(await page.locator('tr[data-id="notice.backfill"]').isVisible(), false, '不匹配的节点应隐藏');
     await page.selectOption('#pbProfileFilter', '');
+    const toggle = id => page.locator(`[data-node-enabled="${id}"]`);
+    const expandActions = async () => {
+      const expander = page.locator('tr[data-id="actions"] .tree-toggle');
+      if (await expander.getAttribute('aria-expanded') === 'false') await expander.click();
+      await toggle('actions.list').waitFor({ state: 'visible' });
+    };
+    for (const id of ['safety', 'actions']) {
+      assert.equal(await toggle(id).isEnabled(), true);
+      assert.equal(await toggle(id).getAttribute('aria-checked'), 'true');
+      assert.doesNotMatch(await page.locator(`tr[data-id="${id}"]`).innerText(), /必填/);
+    }
+    await expandActions();
+    await toggle('actions.list').click();
+    await toggle('actions').click();
+    await toggle('safety').click();
+    assert.equal(await toggle('actions.turn').isDisabled(), true);
+    assert.equal(await toggle('actions.turn').getAttribute('aria-checked'), 'true');
+    const [patch] = await Promise.all([
+      page.waitForRequest(r => r.url().endsWith('/api/prompt/config') && r.method() === 'PATCH'),
+      page.click('#pbSave'),
+    ]);
+    assert.deepEqual(patch.postDataJSON().changes.filter(c => c.id === 'safety' || c.id.startsWith('actions'))
+      .map(c => [c.id, c.enabled]), [['safety', false], ['actions', false], ['actions.list', false]]);
+    await page.locator('#pbPreviewBody:empty').waitFor({ state: 'attached' });
+    await expandActions();
+    await toggle('actions').click();
+    await page.waitForFunction(() => !document.querySelector('[data-node-enabled="actions.list"]').disabled);
+    assert.equal(await toggle('actions.list').getAttribute('aria-checked'), 'false');
+    assert.equal(await toggle('actions.turn').getAttribute('aria-checked'), 'true');
   });
 
 

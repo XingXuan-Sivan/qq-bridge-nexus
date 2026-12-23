@@ -18,6 +18,7 @@ import {
   AgentCapabilityError,
 } from '../../port.mjs';
 import { unwrap } from './client.mjs';
+import { archiveOwnedSession } from './owned-session.mjs';
 
 function normalizeAgentError(error) {
   if (!error) return null;
@@ -127,6 +128,7 @@ export function createDshPort({ client, instance = 'dsh', approvals = new Map() 
       reason:'DSH 当前接口无法验证工具全部禁用和上下文隔离，受限任务已停用',
     }),
     inputModalities: () => ['text', 'image'],
+    archiveOwnedSession: proof=>archiveOwnedSession(client,proof),
     // ── 核心（任何平台都必须有）────────────────────────────────────────────
 
     /**

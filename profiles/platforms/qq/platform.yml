@@ -61,6 +61,9 @@ prompt:
 # docs/spec/SCHEDULING_SPEC.md §5。行为决定「要不要回」，调度决定「这次唤醒值不值得开回合」。
 scheduling:
   preset: social-v2
+  batch:
+    directMs: 3000
+    quietMs: 4000
   trigger:
     events:
       backlog: true
@@ -71,7 +74,7 @@ behavior:
     commands: true
   sticker:
     enabled: true
-    nudgeChance: 0.4
+    nudgeChance: 0.8
     collectNudgeChance: 0.3
     samplePerTurn: 10
     sampleEveryWakes: 4

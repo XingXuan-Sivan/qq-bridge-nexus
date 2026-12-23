@@ -1,7 +1,7 @@
 // 注册、回合选择和控制台共用节点声明，正文由运行时提供。
 export const CORE_NODES = Object.freeze([
   // —— <notice> ——
-  { id: 'notice.backfill', parent: 'notice', order: 10, label: '断线补收提示', profiles: ['wake'], fold: 'full' },
+  { id: 'notice.backfill', parent: 'notice', order: 5, label: '断线补收提示', profiles: ['wake', 'continuity'], fold: 'full' },
   { id: 'notice.token-notice', parent: 'notice', order: 20, label: '令牌抄错提醒', profiles: ['wake'], fold: 'full' },
   { id: 'notice.continuity', parent: 'notice', order: 10, label: '续接提示', profiles: ['continuity'], fold: 'full' },
   { id: 'notice.relay', parent: 'notice', order: 100, label: '管理员托付', profiles: ['wake'], fold: 'full' },
@@ -19,7 +19,7 @@ export const CORE_NODES = Object.freeze([
   { id: 'style', parent:null, order:148, label:'行为提示词', profiles:['wake'], fold:'auto', requestSystem:true },
 
   // —— <safety> ——
-  { id: 'safety', parent: null, order: 100, label: '能力边界', profiles: ['wake'], fold: 'full', required: true },
+  { id: 'safety', parent: null, order: 100, label: '能力边界', profiles: ['wake'], fold: 'full' },
 
   // —— <situation> ——
   { id: 'situation.now', parent: 'situation', order: 100, label: '当前时间', profiles: ['context'], fold: 'full' },
@@ -37,7 +37,7 @@ export const CORE_NODES = Object.freeze([
   { id: 'resources.stickers', parent: 'resources', order: 170, label: '表情包', profiles: ['wake', 'continuity'], fold: 'auto' },
 
   // —— <actions> ——
-  { id: 'actions', parent: null, order: 100, label: '动作', profiles: ['wake'], fold: 'full', required: true, sectionAttrs: true },
+  { id: 'actions', parent: null, order: 100, label: '动作', profiles: ['wake'], fold: 'full', sectionAttrs: true },
   { id: 'actions.turn', parent: 'actions', order: 90, label: '回合', profiles: ['wake'], fold: 'full' },
   { id: 'actions.list', parent: 'actions', order: 95, label: '动作清单', profiles: ['wake'], fold: 'full' },
   { id: 'actions.outbox', parent: 'actions', order: 150, label: '待发', profiles: ['wake'], fold: 'full' },

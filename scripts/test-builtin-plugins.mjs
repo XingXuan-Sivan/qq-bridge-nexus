@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { createMediaRegistry } from '../src/media/registry.mjs';
 import { createPluginKernel } from '../src/plugins/kernel.mjs';
 import { createPromptRegistry } from '../src/runtime/prompt-nodes.mjs';
+import { startOrganization } from '../builtin-plugins/soulkit-memory/organize.mjs';
 
 const ROOT = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 
@@ -22,7 +23,7 @@ function makeRoot(plugins = { enabled: true, plugins: {} }) {
   return root;
 }
 
-async function boot(root = makeRoot()) {
+async function boot(root = makeRoot(), deps = {}) {
   const file = path.join(root, 'config.json');
   const read = () => JSON.parse(fs.readFileSync(file, 'utf8'));
   const promptNodes = createPromptRegistry();
@@ -38,7 +39,7 @@ async function boot(root = makeRoot()) {
     log: () => {},
     config,
     saveConfig: (next) => fs.writeFileSync(file, JSON.stringify({ ...read(), plugins: next }, null, 2), 'utf8'),
-    deps: { mediaRegistry: () => registry, promptRegistry: promptNodes, askAgent: async () => ({ text: '[]' }) },
+    deps: { mediaRegistry: () => registry, promptRegistry: promptNodes, askAgent: async () => ({ text: '[]' }), ...deps },
   });
   await kernel.init();
   return { kernel, promptNodes, registry };
@@ -51,6 +52,70 @@ function renderContext(promptNodes, ctx) {
     .filter((text) => typeof text === 'string' && text.trim())
     .join('\n');
 }
+
+test('Soulkit 经真实内核读大图谱，慢于钩子上限仍能返回，普通召回按完整条目遵守字数预算', async t => {
+  const id = 'soulkit-memory', role = 'reader', key = 'demo:group:test';
+  const root = makeRoot({ enabled:true, limits:{hookTimeoutMs:100}, plugins:{[id]:{enabled:true,config:{
+    serviceMode:'外部服务', baseUrl:'http://127.0.0.1:8766', tokenEnv:'TEST_SOULKIT_CONSOLE_TOKEN',
+    roleCards:[{role,name:'读者',ref:'local'}], bindings:[{role,key,bindingId:'sample'}],
+    contextBudget:100, recallEnabled:true, captureEnabled:false,
+  }}} });
+  process.env.TEST_SOULKIT_CONSOLE_TOKEN = 'fixture';
+  t.after(()=>{delete process.env.TEST_SOULKIT_CONSOLE_TOKEN;fs.rmSync(root,{recursive:true,force:true});});
+  const nodes = Array.from({length:1800},(_,i)=>({title:'节点'+i,ref:'a'.repeat(64),type:'memory'}));
+  const short = '周五一起看书。', long = '长'.repeat(110)+'不是事实。';
+  const {kernel, promptNodes} = await boot(root, {roles:{list:()=>[]}, fetch:async url=>{
+    if (url.endsWith('/graph')) {
+      await new Promise(resolve=>setTimeout(resolve,175));
+      return Response.json({role,nodes,edges:[]});
+    }
+    assert.ok(url.endsWith('/context'));
+    return Response.json({status:'found', text:'回忆，请注意隐私。\n[往事]\n- '+long+'\n- '+short,
+      layers:{relevant:[{text:long},{text:short}]}});
+  }});
+  try {
+    assert.equal(kernel.detail(id).status, 'active', kernel.detail(id).error);
+    const graph = await kernel.handleConsoleRoute(id,'POST','/graph',{body:{role}});
+    assert.equal(graph.status,200,graph.json.error);
+    assert.equal(graph.json.nodes.length,nodes.length);
+    const result=await promptNodes.list().find(node=>node.id===id).prepare({sessionKey:key,
+      role:{enabled:true,ref:'local'},trigger:{kind:'message',text:'周五呢？'},budgetMs:700});
+    assert.equal(result,'回忆，请注意隐私。\n[往事]\n- '+short);
+  } finally {await kernel.shutdown();}
+});
+
+test('整理核对统计按角色覆盖更新，忽略不可信的字段，解绑后撤销', async t => {
+  t.mock.timers.enable({apis:['setTimeout']});
+  const role = 'reader';
+  const ctx={agent:{info:()=>({task:true,maxInput:1000}),ask:assert.fail},state:{read:()=>null},now:()=>Date.now()};
+  const settings={instance:'test',executorToken:'fixture',organization:{enabled:true,executor:'跟随平台 Agent'},
+    bindings:new Map([['a',{instance:'test',address:{role,binding_id:'books'}}]])};
+  const org=startOrganization(ctx,settings,async()=>({ok:true,json:{status:'idle',reason:'needs_review',
+    review_counts:{host_failed:3,invalid_json:2,unknown:1,partial_candidate:2,secret:9,invalid_schema:-10}}}),()=>true);
+  t.after(()=>org.stop());
+  t.mock.timers.tick(0);
+  await new Promise(resolve=>setImmediate(resolve));
+  const view=org.status();
+  assert.equal(view.reviewTotal,8);
+  assert.match(view.reviewSummary,/部分候选未通过 2/);
+  assert.match(view.reviewSummary,/执行失败 3/);
+  assert.doesNotMatch(JSON.stringify(view),/secret/);
+  org.retire(role);
+  assert.equal((await org.preview()).reviewTotal,0);
+});
+
+test('角色整理账本异常时停止该角色领取并提示核对',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const ctx={agent:{info:()=>({task:true,maxInput:1000}),ask:assert.fail},state:{read:()=>null},now:Date.now};
+  const settings={instance:'fixture',executorToken:'fixture',organization:{enabled:true,executor:'跟随平台 Agent'},
+    bindings:new Map([['a',{instance:'fixture',address:{role:'reader',binding_id:'books'}}]])};
+  const org=startOrganization(ctx,settings,async()=>({ok:false,status:503,
+    json:{reason:'task_journal_unavailable'}}),()=>true);
+  t.after(()=>org.stop());
+  t.mock.timers.tick(0);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.match(org.status().message,/账本/);
+});
 
 test('内置插件：发行模板启用记忆、关闭黑话，手动切换后重启保留选择', async (t) => {
   const template = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.example.json'), 'utf8'));

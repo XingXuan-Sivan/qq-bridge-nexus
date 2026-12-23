@@ -112,7 +112,8 @@ export const AGENT_EVENT_KINDS = Object.freeze([
  *               半截事件会留下永不收尾的收集器，而「会话是否繁忙」正是按它判断的。
  *   text        `{ delta, final?, interrupted?, model?, provider? }`。分片与整句都合法，收集器负责累加。
  *   reasoning   `{ delta }`。
- *   tool        `{ callId, name, phase:'start'|'update'|'end', args?, summary?, ok?, error? }`。
+ *   tool        `{ callId, name, phase:'start'|'update'|'end', args?, summary?, ok?, error?, contextMaintenance? }`。
+ *               适配器仅可在平台内置的上下文压缩开始及匹配的明确成功结果上设置 contextMaintenance。
  *   permission  `{ requestId, callId, name, toolKind, reason, options }`：平台在等内核决定。
  *   question    `{ requestId, questions }`。
  *   usage       `{ turn, step, retry, seq, at, model, provider, usage }`：一次模型调用的用量样本。
@@ -244,6 +245,13 @@ export function createAgentPort({ id, label = '', capabilities = AGENT_PORT_CAPA
     try { return impl.requestSystem?.(ref) === true; } catch { return false; }
   };
   port.inputModalities = () => impl.inputModalities?.() ?? [];
+  // 支持可逆归档且能逐轮查证请求的实现才提供此方法。普通 close 不满足这个契约。
+  if (typeof impl.archiveOwnedSession === 'function') {
+    port.archiveOwnedSession = (proof) => {
+      if (!declaredNow().includes('session')) throw new AgentCapabilityError(platformId,'session','archiveOwnedSession');
+      return impl.archiveOwnedSession(proof);
+    };
+  }
   // 用 getter 而不是数据属性：能力位是活的，赋值时拿到的快照会立刻过期。
   Object.defineProperty(port, 'capabilities', {
     enumerable: true,

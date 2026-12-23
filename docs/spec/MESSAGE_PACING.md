@@ -222,6 +222,8 @@ ambient 这一档的量由 `budget.wakesPerHour` 一个数决定：回填间隔 
 | 成功响应 | `{ ok, key, terminal, readThroughSeq, deferred: {untilAt,onEvent} \| null }` |
 | 无在途回合 | 409「当前没有进行中的回合」 |
 
+工具发送模式下，桥接唤醒或续谈需要本地角色回应时，`x-agent-call: 1` 的成功回执把投递结果放在 `deliveryTerminal`，同时返回 `next: "operatorReply"` 和一句收尾说明。此时不发顶层 `terminal`，避免已安装的旧预设立即停止模型。`say(finish=true)` 同样处理，`finished` 和 `queued` 仍表示平台发送与结账状态。自动转发和管理端保留原回执。已有回合结账后，同一令牌在等待本地回应期间不能用工具再次提交动作。收到回合结束事件后释放，事件丢失时最长保护 90 秒。
+
 `terminal` 只认三值：`replied`（说了话）、`silent`（看过不说）、`deferred`（稍后再说）；其它值 400。
 
 `readThroughSeq` 的语义是**已展示连续水位**：只认模型真的看到过的连续区间，不传就不推进，不替模型猜。它和 `inbox` 的 `deliveredSeq` 是同一套 seq，成功后由 `acknowledgeMessagesV2` 一次性消费未读。

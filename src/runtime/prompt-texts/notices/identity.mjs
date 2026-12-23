@@ -31,8 +31,13 @@ export function noRoleText(restored) {
   return restored ? '当前未设置角色。' : '当前未设置角色，不再使用此前的角色设定。';
 }
 
-export function backfillNoticeText({ count }) {
-  return fill('identity.backfill', '断线期间补收了 {{count}} 条消息，标记为 backfill，原始时间见 time。', { count });
+export function backfillNoticeText({ count, directSeq, resumed }) {
+  const origin = resumed ? '连接已恢复，断线前有消息尚未交给你。'
+    : fill('identity.backfill', '断线期间补收了 {{count}} 条消息，标记为 backfill，原始时间见 time。', { count });
+  const task = Number.isSafeInteger(directSeq)
+    ? `第 ${directSeq} 条（seq）有人直接找你。请结合后续消息自然接着回应，已经答过、撤回或明确取消的不用再答。`
+    : '看看有没有还没聊完的话题，合适就接着聊。别人之间的对话不用插话。';
+  return origin + task;
 }
 
 /** 定时任务注入唤醒提示词末尾的块；lines 是逐条任务说明。 */

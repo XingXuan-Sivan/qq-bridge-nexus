@@ -199,7 +199,8 @@
       clearTimeout(statusTimer);
       organization = state;
       organize.disabled = !state;
-      byId('organization').textContent = [state?.message,state?.shortId].filter(Boolean).join(' · ');
+      byId('organization').textContent = [state?.message,state?.shortId,
+        state?.reviewTotal ? '待核对 '+state.reviewTotal+' 项' : ''].filter(Boolean).join(' · ');
       if (!state?.enabled || state.executor === '服务自行整理' || !state.reminder) byId('reminder').textContent = '';
       else if (Date.now() >= nextReminder) {
         nextReminder = Date.now() + 60000;
@@ -436,7 +437,7 @@
           report(data.startup);
           startupTimer = setTimeout(() => load(), 3000);
         } else {
-          void openGraph();
+          await openGraph();
           if (!mappings.length && data.canCreate) {
             report('还没有角色库。');
             const create = document.createElement('button');
@@ -550,7 +551,9 @@
         numberField({id:'organizeDailyReminder',label:'每日费用提醒',value:state.reminder,min:0,step:'any',
           hint:'按浏览器本地日期和平台账本币种提醒。只核对最近 1000 轮中的已计价整理任务。0 关闭，仅在记忆页提示，不限制派发。'}) +
         readonlyField({id:'taskReceipt',label:'处理状态',value:[state.message,state.sessionTitle,state.shortId].filter(Boolean).join(' · '),copy:false,
-          hint:'插件正在跟进 ' + state.pending + ' 项。按短号在 Agent 应用中查找整理对话，最终结果以服务回执为准。'}) + '</div>';
+          hint:'插件正在跟进 ' + state.pending + ' 项。按短号在 Agent 应用中查找整理对话，最终结果以服务回执为准。'}) +
+        (state.reviewTotal ? readonlyField({id:'reviewCounts',label:'待核对任务',value:state.reviewTotal+' 项',copy:false,
+          hint:state.reviewSummary+'。统计来自各角色最近一次空闲检查。待核对任务不会自动重发。'}) : '') + '</div>';
       foot.innerHTML = '<span class="modal-status" role="status"></span><button class="btn" data-modal-close>取消</button>' +
         '<button class="btn primary" data-save>保存</button>';
       const rule = {on:'organizeExecutor',notEquals:'服务自行整理'};

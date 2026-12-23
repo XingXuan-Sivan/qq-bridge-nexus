@@ -326,6 +326,39 @@ test('transient follow errors preserve subscriptions and close transport for ret
   assert.equal(socket.readyState, FakeWebSocket.CLOSED);
 });
 
+test('专用会话释放时关闭实际逻辑流，保留其他流并在复用时重新等待快照',async()=>{
+  globalThis.WebSocket = FakeWebSocket;
+  const api = client();
+  api.cookie = 'fixture=ok';
+  const plane = createDshEventPlane({getClient:()=>api,approvals:new Map()});
+  const stop = new AbortController();
+  const {signal} = stop;
+  const pump = (async()=>{ for await (const _ of plane.mux({},signal)) {} })();
+  try {
+    await tick();
+    const socket = FakeWebSocket.sockets.at(-1);
+    socket.open();
+    plane.follow('chat');
+    plane.follow('worker');
+    const old = api.events.currentFollowId('worker'), chat = api.events.currentFollowId('chat');
+    const snapshot = streamId=>socket.frame({type:'item',streamId,value:{type:'snapshot',records:[]}});
+    snapshot(old);
+    await tick();
+    plane.forget('worker',{close:true});
+    assert.deepEqual(socket.frames.filter(f=>f.type==='cancel'),[{type:'cancel',streamId:old}]);
+    assert.equal(api.events.currentFollowId('worker'),null);
+    assert.equal(api.events.currentFollowId('chat'),chat);
+    const next = plane.follow('worker',{waitForSnapshot:true,signal});
+    assert.ok(next instanceof Promise);
+    const fresh = api.events.currentFollowId('worker');
+    assert.notEqual(fresh,old);
+    socket.frame({type:'end',streamId:old});
+    snapshot(fresh);
+    await next;
+    assert.equal(api.events.currentFollowId('worker'),fresh);
+  } finally { stop.abort(); await pump; }
+});
+
 for (const failure of ['end','forget-end','not-found','queued-snapshot']) {
   test(`专用会话等待新订阅的快照，不能沿用已结束订阅的就绪状态 (${failure})`, async()=>{
     globalThis.WebSocket = FakeWebSocket;

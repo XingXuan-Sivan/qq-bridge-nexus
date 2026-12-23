@@ -11,7 +11,7 @@
  * 建一个归一回合收集器。
  *
  * @returns {{
- *   push: (event: object) => ({turn: (string|number|null), reason: object, text: string}|null),
+ *   push: (event: object) => ({turn: (string|number|null), reason: object, text: string, visibleReply?: string}|null),
  *   size: () => number,
  * }}
  *   `push()` 返回非 null 表示这一条事件收尾了一个回合，值里带最终文本与结束原因。
@@ -51,9 +51,13 @@ export function createAgentTurnCollector() {
         turns.set(keyOf(event), { turn: event.turn ?? null, text: '' });
         return null;
       }
-      if (event.kind === 'text') {
+      if (event.kind === 'text' || event.kind === 'tool') {
         const turn = turns.get(groupKeyOf(event));
         if (!turn) return null;
+        // 仅保留工具之后、由适配器确认的完整可见发言。原有转发与用量语义不变。
+        turn.visibleReply = undefined;
+        if (event.kind === 'tool') return null;
+        if (event.visibleReply && event.final && !event.interrupted) turn.visibleReply = event.delta;
         turn.text += String(event.delta ?? '');
         return null;
       }
@@ -62,7 +66,9 @@ export function createAgentTurnCollector() {
         const turn = turns.get(key);
         turns.delete(key);
         if (!turn) return null;
-        return { turn: turn.turn, reason: event.reason ?? { kind: 'completed' }, text: turn.text };
+        const visibleReply = event.reason?.kind === 'completed' && !event.unconfirmed && turn.visibleReply;
+        return { turn: turn.turn, reason: event.reason ?? { kind: 'completed' }, text: turn.text,
+          ...(visibleReply ? {visibleReply} : {}) };
       }
       return null;
     },

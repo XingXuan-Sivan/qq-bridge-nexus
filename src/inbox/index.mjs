@@ -180,7 +180,9 @@ export function createInbox({
     } catch {
       entry.cursor = null;
     }
-    entry.revoked = new Set(readLines(path.join(keyDir, 'revoked-media.jsonl')).map(item => item.message));
+    const revocations = readLines(path.join(keyDir, 'revoked-media.jsonl'));
+    entry.revoked = new Set(revocations.map(item => item.message));
+    entry.revokedSeqs = new Set(revocations.map(item => item.seq).filter(Number.isSafeInteger));
     state.set(key, entry);
     return entry;
   }
@@ -205,6 +207,11 @@ export function createInbox({
     const rows = readLines(target.file);
     if (!rows.length) return;
     const keepLast = rows.at(-1).seq;
+    // 折叠后仍需逐条屏蔽被撤回的原话。保留顺序、游标和其余人的摘要。
+    const heads = rows.filter(row => row.kind === 'message').map(row => ({
+      text: (row.body ?? []).filter(seg => seg.type === 'text').map(seg => seg.text).join(''),
+      origin: { ...row.origin, seq:row.seq },
+    })).filter(item => item.text).slice(0,8);
     const digest = {
       seq: rows[0].seq,
       at: Number(rows.at(-1).at) || now(),
@@ -214,11 +221,8 @@ export function createInbox({
       fromSeq: rows[0].seq,
       toSeq: keepLast,
       count: rows.length,
-      heads: rows
-        .filter((row) => row.kind === 'message')
-        .map((row) => (row.body ?? []).filter((seg) => seg.type === 'text').map((seg) => seg.text).join(''))
-        .filter(Boolean)
-        .slice(0, 8),
+      heads: heads.map(item=>item.text),
+      headOrigins: heads.map(item=>item.origin),
     };
     appendLine(path.join(entry.dir, DIGEST_FILE), digest);
     entry.digests.push(digest);
@@ -245,7 +249,12 @@ export function createInbox({
     if (!event) return null;
     const file = activeDayFile(entry, at);
     // 私有来源与消息同寿命，读事件时只返回公开元数据。
-    const record = raw.sources?.length ? { ...event, sources: raw.sources } : event;
+    const record = { ...event };
+    if (raw.sources?.length) record.sources=raw.sources;
+    if (raw.messageId!=null || raw.quoteRefs?.length) {
+      record.origin = { message:raw.messageId==null ? null : String(raw.messageId),
+        ...(raw.quoteRefs?.length ? {quotes:raw.quoteRefs,plain:raw.plain} : {}) };
+    }
     appendLine(file, record);
     const bytes = Buffer.byteLength(`${JSON.stringify(record)}\n`);
     entry.seq = event.seq;
@@ -263,6 +272,12 @@ export function createInbox({
     return event.seq;
   }
 
+  function replacement(entry, origin, seq) {
+    if (origin?.message!=null ? entry.revoked.has(origin.message) : entry.revokedSeqs.has(seq)) return '[消息已撤回]';
+    if (origin?.quotes?.some(ref=>entry.revoked.has(ref))) return origin.plain || '[引用已撤回]';
+    return null;
+  }
+
   function listSince(key, seq, { limit = INBOX_DEFAULT_LIMIT, respectCursor = true } = {}) {
     const entry = load(key);
     const cursor = cursorOf(entry);
@@ -272,14 +287,20 @@ export function createInbox({
     for (const digest of entry.digests) {
       if (digest.toSeq <= floor) continue;
       if (out.length >= cap) break;
-      out.push(digest);
+      const {headOrigins,...visible}=digest;
+      if (headOrigins) {
+        visible.heads=digest.heads.map((text,i)=>replacement(entry,headOrigins[i],headOrigins[i]?.seq) ?? text);
+      }
+      out.push(visible);
     }
     for (const day of entry.days) {
       if (day.lastSeq <= floor) continue;
       for (const row of readLines(day.file)) {
         if (row.seq <= floor) continue;
         if (out.length >= cap) break;
-        const { sources, ...event } = row;
+        const { sources, origin, ...event } = row;
+        const text=replacement(entry,origin,row.seq);
+        if (text!=null) event.body=[{type:'text',text}];
         if (sources?.length && entry.revoked.size) {
           const blocked = new Set(sources.filter(ref => revoked(key, ref.scope.message)).map(ref => ref.mediaId));
           event.body = event.body.filter(part => !blocked.has(part.mediaId));
@@ -385,11 +406,14 @@ export function createInbox({
     return load(key).revoked.has(String(message));
   }
 
-  function revoke(key, message) {
+  function revoke(key, message, seq) {
     const entry = load(key);
     if (!message || revoked(key, message)) return;
     entry.revoked.add(String(message));
-    appendLine(path.join(entry.dir, 'revoked-media.jsonl'), { message: String(message) });
+    // 旧事件没有 origin，只有仍在会话缓冲中可准确定位的序号可用于补证。
+    const matched=Number.isSafeInteger(seq) && seq>0;
+    if (matched) entry.revokedSeqs.add(seq);
+    appendLine(path.join(entry.dir, 'revoked-media.jsonl'), { message: String(message), ...(matched?{seq}:{}) });
   }
 
   function findMedia(key, mediaId, { messageId, index } = {}) {

@@ -64,9 +64,10 @@ test('核心目录：快照/表情包/人格三处拆分与投递策略', () => 
   assert.equal(byId.get('persona').parent, null);
 });
 
-test('核心目录：required 只有 safety 与 actions；档案合法', () => {
-  const required = CORE_NODES.filter((node) => node.required).map((node) => node.id);
-  assert.deepEqual(required.sort(), ['actions', 'safety']);
+test('核心目录：能力边界、动作及各动作子节点均可切换，档案合法', () => {
+  for (const id of ['safety', 'actions', 'actions.turn', 'actions.list', 'actions.outbox']) {
+    assert.equal(Boolean(byId.get(id).required), false, id);
+  }
   for (const node of CORE_NODES) {
     for (const profile of node.profiles) assert.ok(['wake', 'continuity', 'context'].includes(profile), `${node.id}:${profile}`);
   }

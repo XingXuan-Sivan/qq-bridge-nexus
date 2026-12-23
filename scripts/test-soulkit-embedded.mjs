@@ -133,6 +133,11 @@ test('新装随插件启动，建库、记忆、重载和停服（仅本机临�
   await until(async()=> (await first.call('/graph',{role})).json.nodes?.some(n=>n.type==='memory'));
   const recalled = await prompt.prepare({sessionKey,role:persona,trigger:{kind:'message',text:'请查记忆：周四'},budgetMs:1200});
   assert.match(recalled,/第三章/);
+  const ask = text=>prompt.prepare({sessionKey,role:persona,trigger:{kind:'message',text,author:{id:'u'}},budgetMs:700});
+  const ordinary = await ask('周四读书的事呢？');
+  assert.match(ordinary,/第三章/);
+  const followup = await ask('后来呢？');
+  assert.match(followup,/第三章/);
   assert.ok(actions.ops.every(op=>op.enabled()));
   const address=base;
   const normal = first.ctx.state.read('local-service').token;
@@ -228,7 +233,10 @@ test('新装随插件启动，建库、记忆、重载和停服（仅本机临�
       assert.equal(display.prompts.length,turn);
       assert.equal(display.created.length,1);
       assert.equal(display.prompts.at(-1).sessionId,'visible-1');
-      assert.ok(input.includes('只能续接带 dialogue_title'));
+      const canContinue = sources.some(row => !row.current && row.dialogue_title);
+      assert.equal(input.includes('没有可续接的历史对话'), !canContinue);
+      assert.equal(input.includes('"kind":"dialogue"'), canContinue);
+      assert.ok(input.includes('只能复制本次 sources 中的 locator'));
       for(const value of Object.values(visible.ctx.state.read('local-service'))) assert.ok(!input.includes(value));
     }
     assert.equal(display.titles[0],'Soulkit 记忆整理');

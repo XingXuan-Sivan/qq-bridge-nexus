@@ -183,6 +183,7 @@ const METHOD_ARG_WRAPPERS = {
   'session/fork': 'request',
   'session/updateQueue': 'request',
   'session/page': 'request',
+  'session/events': 'request',
   'session/search': 'request',
   'session/follow': 'request',
   'session/projections': 'request',
@@ -697,11 +698,12 @@ export class NodeApiClient extends AbstractApiClient {
      * 不做这件事的话 `_desiredFollows` 只增不减：每次重连都会为一个早已不存在的会话
      * 重开一条 follow 流，并让 DSH 回一整份历史快照 —— 内存、重连延迟和账本基线行数
      * 都会随「历史上创建过的会话数」线性增长。
-     * 已经打开的流由 DSH 在会话消失时自行结束。
+     * 普通会话允许复用同一条流。短期专用会话在迟到用量窗口结束后显式关闭。
      */
-    forget: (sessionId) => {
+    forget: (sessionId,{close = false} = {}) => {
       if (!sessionId) return;
       this._desiredFollows.delete(String(sessionId));
+      if (close) this._followMux?.sendCancel(String(sessionId));
     },
   };
 
@@ -713,7 +715,7 @@ export class NodeApiClient extends AbstractApiClient {
    * 归档状态只存在于工作区注册表，注册表唯一的读法就是开一条 `workspace/follow` 取
    * baseline。这里只取开场快照就断开，不做订阅（桥接不需要监听工作区变化）。
    */
-  async workspaceRegistry({ timeoutMs = 5_000, signal } = {}) {
+  async workspaceRegistry({ timeoutMs = 5_000, signal, strict = false } = {}) {
     const sig = signal ?? new AbortController().signal;
     await this.ensureAuth(sig);
     sig.throwIfAborted();
@@ -749,6 +751,9 @@ export class NodeApiClient extends AbstractApiClient {
           done(resolve, frame.value.value ?? {});
         };
       });
+      if (strict && ![baseline.items,baseline.archivedSessionIds,baseline.pinnedSessionIds].every(Array.isArray)) {
+        throw new Error('无法核实工作区、会话归档和置顶状态');
+      }
       return {
         workspaces: Array.isArray(baseline.items) ? baseline.items : [],
         archivedSessionIds: Array.isArray(baseline.archivedSessionIds) ? baseline.archivedSessionIds.map(String) : [],
@@ -764,7 +769,7 @@ export class NodeApiClient extends AbstractApiClient {
     return {
       [Symbol.asyncIterator]: () => gen,
       follow: (sessionId) => this._followSession(sessionId),
-      forget: (sessionId) => { if (sessionId) this._desiredFollows.delete(String(sessionId)); }
+      forget: (sessionId,options) => this.events.forget(sessionId,options)
     };
   }
 
@@ -838,6 +843,16 @@ export class NodeApiClient extends AbstractApiClient {
         endStream();
       }
     };
+    const sendCancel = (sessionId) => {
+      const streamId = sessionToStream.get(sessionId);
+      if (ended || !streamId) return;
+      sessionToStream.delete(sessionId);
+      streamToSession.delete(streamId);
+      followed.delete(sessionId);
+      // 先摘除双向映射，迟到的结束帧不能关闭下一条订阅。
+      try { socket.send(JSON.stringify({type:'cancel',streamId})); }
+      catch { endStream(); }
+    };
     const sendOpenEvents = () => {
       if (ended || !socketOpen || eventStreamId) return;
       const streamId = randomUUID();
@@ -858,7 +873,7 @@ export class NodeApiClient extends AbstractApiClient {
     const handleOpen = () => {
       if (ended || sig.aborted) return;
       socketOpen = true;
-      this._followMux = {sendOpen,sessionToStream};
+      this._followMux = {sendOpen,sendCancel,sessionToStream};
       // 重放**全部**期望 follow（跨重连保留），而不只是本次连接排队的那些。
       // 少了这一步，DSH 一重启，所有已存在的 QQ 会话就会静默失联。
       for (const sid of this._desiredFollows) sendOpen(sid);

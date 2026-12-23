@@ -114,8 +114,11 @@ export function validatePromptPatch(patch, tree) {
     const seen = new Set();
     out.changes = patch.changes.map((change) => {
       if (!change || typeof change !== 'object' || Array.isArray(change)) throw new Error('changes 条目必须是对象');
-      const id = String(change.id ?? '');
-      if (!NODE_ID_RE.test(id)) throw new Error(`节点 id 不合法：${id}`);
+      for (const field of Object.keys(change)) {
+        if (field !== 'id' && field !== 'enabled') throw new Error(`未知字段：changes.${field}`);
+      }
+      const id = change.id;
+      if (typeof id !== 'string' || !NODE_ID_RE.test(id)) throw new Error('节点 id 不合法');
       if (seen.has(id)) throw new Error(`change 重复：${id}`);
       seen.add(id);
       const row = byId.get(id);

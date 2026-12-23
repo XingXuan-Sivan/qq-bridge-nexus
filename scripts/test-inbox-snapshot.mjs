@@ -82,6 +82,28 @@ await test('limit 截断后返回 truncated，第二次从未交付处继续', a
   assert.equal(second.json.readThroughSeq, 3);
 });
 
+await test('快照中的 @自己和引用自己携带指向，普通聊天和 @别人没有', async ({ h, snapshot }) => {
+  h.bot.request = async (action, params) => ({
+    status: 'ok', retcode: 0,
+    data: action === 'get_msg'
+      ? { ...groupMsg(params.message_id, '原话'), user_id: SELF, sender: {user_id: SELF} }
+      : { user_id: params.user_id, nickname: '其他成员' },
+  });
+  for (const [id, segment] of [
+    [9051, {type: 'at', data: {qq: SELF}}],
+    [9052, {type: 'reply', data: {id: '8800'}}],
+    [9053, {type: 'at', data: {qq: '987'}}],
+    [9054, text('[CQ:at,qq=999999]')],
+  ]) {
+    await h.handleIncoming('group', GROUP, { ...groupMsg(id, '早安'), message: [segment, text('早安')] }, h.cfg);
+  }
+  const res = await snapshot({ key: KEY });
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.json.messages.map(m => [m.directed, m.mentions]), [
+    [true, ['self']], [true, ['self']], [undefined, undefined], [undefined, undefined],
+  ]);
+});
+
 await test('since 早于已交付游标时被钳制，不会重复投递', async ({ h, snapshot }) => {
   for (const [id, line] of [[9101, '甲'], [9102, '乙']]) {
     await h.handleIncoming('group', GROUP, groupMsg(id, line), h.cfg);

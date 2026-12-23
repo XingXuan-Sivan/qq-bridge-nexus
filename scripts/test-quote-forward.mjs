@@ -107,6 +107,39 @@ test('② 引用解析：等不到返回 pending；后台完成后命中并登�
   } finally { await h.close(); }
 });
 
+test('私聊引用只返回已确认对端的原文，不允许用机器人自身作为通配会话', async () => {
+  const h = await bridgeHarness();
+  try {
+    const rows = {
+      2101: { self_id: 999, user_id: 999, target_id: 777 },
+      2102: { self_id: 999, user_id: 999 },
+      2103: { self_id: 999, user_id: 777, target_id: 999 },
+      2104: { self_id: 888, user_id: 777, target_id: 888 },
+      2105: { user_id: 999, sender: { user_id: 999 }, target_id: 777 },
+      2106: { self_id: 999, user_id: 777, target_id: 555 },
+      2107: { self_id: 999, user_id: 777, sender: { user_id: 555 } },
+    };
+    h.bot.request = async (action, { message_id: id }) => {
+      assert.equal(action, 'get_msg');
+      return { status: 'ok', retcode: 0, data: {
+        message_id: id, message_type: 'private', ...rows[id],
+        message: [{ type: 'forward', data: { id: `fw-${id}` } }],
+      } };
+    };
+    const lookup = (peer, id, self = 999) => h.resolveReplyInfo('private', String(peer), String(id), String(self));
+    assert.equal(await lookup(123, 2101), null, '发给其他人的回复不能读取');
+    assert.equal(await lookup(123, 2102), null, '无法确认收件人的回复不能读取');
+    assert.equal(h.seenForwardIds.get('qq:private:123')?.size ?? 0, 0);
+    assert.equal((await lookup(777, 2101))?.userId, '999');
+    assert.equal((await lookup(777, 2103))?.userId, '777');
+    assert.equal(await lookup(777, 2103, 888), null, '已缓存的引用也必须按账号隔离');
+    assert.equal(await lookup(777, 2104), null);
+    assert.equal((await lookup(777, 2105))?.userId, '999', '回执漏 self_id 时能核实对端');
+    assert.equal(await lookup(777, 2106), null);
+    assert.equal(await lookup(777, 2107), null);
+  } finally { await h.close(); }
+});
+
 function request(port, pathName, headers = {}) {
   return new Promise((resolve, reject) => {
     const req = http.request({ host: '127.0.0.1', port, path: pathName, method: 'GET', headers }, (res) => {

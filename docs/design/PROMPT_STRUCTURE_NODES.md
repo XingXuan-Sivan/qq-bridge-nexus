@@ -230,7 +230,7 @@ delivery: {
 - **删掉两条特例**：`limits.promptBlocks.perBlockDefault`（系统统一默认）与 `src/plugins/prompt-blocks.mjs:160-171` 的「只给核心块兜底」分支；以及 `render()` 里「超总量只裁插件」的裁剪（`:432-446`）。`limits.promptBlocks.total` 的值迁到 `prompt.totalWarn`，旧键同批删除。
 - **记账只记事实**：台账记录每个节点本轮的实际字数与累计值，供控制台看「谁在涨」，不触发任何行为。`status` 不再有 `truncated` / `skipped` 两个状态。
 - （P2 可选）`prompt.overflow: 'warn' | 'fail'`：默认 `warn`；需要「超了就不发」的部署可切 `fail`，整次装配失败并报错，不做部分裁剪。P0 只实现 `warn`。
-- `required` 只用于契约校验（缺了记告警/控制台黄条），不参与裁剪。P0 的 required 集合是三个顶层节：`identity`、`safety`、`actions`；缺一个不阻断投递，但要能在控制台与启动日志里看到。
+- 能力边界和动作均默认开启，可独立关闭。关闭动作组仅暂停投递，保留回合、动作清单和待发各自的设置。实际执行权限保持不变。开关和预览规则见[提示词结构契约](../spec/PROMPT_STRUCTURE.md)。
 
 ### 2.7 包装与属性
 
@@ -321,7 +321,7 @@ delivery: {
 | `core-identity` | identity | 110 | `identity.who` | `who` | 内联；「你的身份」 |
 | `core-token` | identity | 120 | `identity.session-token` | `session-token` | 内联 |
 | `core-initial-prompt` | identity | 130 | `identity.initial-prompt` | `initial-prompt` | 仅 bootstrap |
-| `core-safety` | safety | 95 | `safety` | `safety` | 顶层叶；`required` |
+| `core-safety` | safety | 95 | `safety` | `safety` | 顶层叶，默认开启，可关闭 |
 | `core-proactivity` | situation | 150 | `situation.proactivity` | `proactivity` | 内联 |
 | `core-state` | situation | 190 | `situation.state` | `state` | 内联 |
 | `core-wake-info` | situation | 200 | `situation.wake` | `wake` | 内联 |
@@ -792,7 +792,7 @@ GET  /api/prompt/preview?key=…&profile=…
 │  ├─ session-token            内联        120
 │  └─ initial-prompt           内联        仅 bootstrap · 130
 ├─ persona                     [预设]     人格 · 3 · 不进正文 · fold:full
-├─ <safety>                     [节]       核心 · 4 · required
+├─ <safety>                     [节]       核心 · 4 · 默认开启，可关闭
 ├─ <mechanics>                  [节]       平台 qq · 5 · 节标签在正文内（P0 注册；节 P1 节点化）· fold:auto
 ├─ <style>                      [节]       平台 qq · 6 · 同上 · fold:auto
 ├─ <situation>                  [节]       核心 · 7
@@ -815,7 +815,7 @@ GET  /api/prompt/preview?key=…&profile=…
 │  ├─ stickers                 内联        唤醒+续接 · 170 · fold:auto
 │  ├─ sticker-hint             内联        唤醒+续接 · 171 · fold:full
 │  └─ catalog                  内联        P1 · pull 目录 · 180
-└─ <actions>                    [节]       核心 · 11 · 属性 mode
+└─ <actions>                    [节]       核心 · 11 · 属性 mode · 默认开启，可关闭
    ├─ turn                     内联        90
    ├─ list                     内联        95
    └─ outbox                   内联        150

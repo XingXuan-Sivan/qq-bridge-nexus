@@ -157,6 +157,7 @@ import { findRegistryPlatform, platformRegistrySnapshot, vetPlatformConfig } fro
 // 提示注入通道与平台实现查询都是注册表的纯查询（声明面来自 profiles/…/adapters/runtime.mjs），直接用真实现。
 import { activeAgentPlatformId, agentPlatform, agentProviderRegistry } from '../src/agent-side/runtime-registry.mjs';
 import { buildSafetyPrompt } from '../src/runtime/safety-prompt.mjs';
+import { operatorReplyNotice } from '../src/runtime/prompt-texts/notices/social.mjs';
 // 提示词模板：真实现（读真文件、真渲染），夹具因此能验证模板与变量确实是同一套。
 import { createPromptTexts } from '../src/runtime/prompt-texts/registry.mjs';
 // 桥接对模型说的短句（段落标记、提醒、状态行）：整块命名空间注入，后续新增导出不必再补。
@@ -208,6 +209,7 @@ import { withBuiltin } from '../src/pricing/builtins.mjs';
 import * as stateAcl from '../src/state-acl.mjs';
 import { schedulingLog } from '../src/scheduling/log.mjs';
 import { createRuntimeLogs, placeRecords, logRef } from '../src/observability/runtime-logs.mjs';
+import { createOperatorReplies } from '../src/observability/operator-replies.mjs';
 import { createConversations } from '../src/observability/conversations.mjs';
 import { handleLogRequest } from '../src/observability/log-http.mjs';
 import * as bridgeExt from '../src/bridge-extensions.js';
@@ -516,6 +518,8 @@ export async function bridgeHarness({ agentOverrides = {}, config = {}, savedSta
   }, { out: [], droppingImport: false }).out.join('\n');
   source = source.replaceAll('import.meta.url', JSON.stringify(pathToFileURL(path.join(temp, 'src/bridge.js')).href));
   source = source.slice(0, source.indexOf("process.on('SIGINT'"));
+  // 夹具只消费给定的一批归一事件，不去连接或重连实际执行体。
+  source = source.replace('if (framesThisStream > 0) {', 'return; if (framesThisStream > 0) {');
   // 切片锚点：入站接管的第一行（C3 起不再是 bot.onPrivateMessage —— 收消息改经
   // 统一入站管线，这一行之后全是连接与订阅，夹具不需要那一段）。
   source = source.replace('  configureUserPlatformInbound(() => bot);', `
@@ -543,7 +547,14 @@ export async function bridgeHarness({ agentOverrides = {}, config = {}, savedSta
     inboxLog,
     turns, injectMidTurnV2,
     buildWakePromptV2, buildWakeSnapshotV2, deliverWakeV2, scheduleWakeV2, socialV2, pendingWakeKeys, wakeScheduler,
-    trackTurnEvent, noteModelEnd, rebuildInFlightCollector,
+    trackTurnEvent, noteModelEnd, rebuildInFlightCollector, operatorReplies,
+    async pumpFrames(frames) {
+      const original = agentEvents.mux;
+      try {
+        agentEvents.mux = () => frames;
+        await pumpMux();
+      } finally { agentEvents.mux = original; }
+    },
     collectors, userInbound, schedulingPolicyV2, setupSleepTimerV2, armSpinTimer, sleepLeaseBlocksSpinV2, rescheduleWakeTimersAfterAccessChange, captureSendGuard,
     getInitialPrompt, setInitialPrompt, loadInitialPrompts, formatInitialPromptV2,
     initialPrompts, initialPromptMaxChars,
@@ -594,7 +605,7 @@ export async function bridgeHarness({ agentOverrides = {}, config = {}, savedSta
     // 提示注入四条：通道解析、每轮投递判定（平台机制说明 / 语感提示词）、档案写入。
     // 投递路径（deliverPrompt / ensureSession）在切片点之外，测试用它们直接钉语义。
     platformPromptFor, ensureSessionProfile,
-    ext, handleNoticeEvent, sendOwnerDirect, tryHandleApprovalReply, looksLikeAdminChannelText,
+    ext, handleNoticeEvent, appendSocialV2Notice, sendOwnerDirect, tryHandleApprovalReply, looksLikeAdminChannelText,
     resourceDependencies, canUseAudio, prepareAudio, assertOutboundAuditOk,
     // 出站现在是队列入账：句柄先回、投递在后台。测试要断言「已经发出去」必须先排空队列，
     // 否则只是抢在微任务前面看一个空数组。
@@ -686,7 +697,7 @@ export async function bridgeHarness({ agentOverrides = {}, config = {}, savedSta
     agentPlatform,
     agentProviderRegistry,
     parseApprovalReply, isAnswerWord, parseQuestionReply, questionNumbering, resolveAnswer,
-    buildSafetyPrompt,
+    buildSafetyPrompt, operatorReplyNotice, createOperatorReplies,
     createPromptTexts,
     ...noticeTexts,
     ...noticeIdentity,
@@ -968,6 +979,8 @@ createExtensionCatalog,
     agentApprovals: approvals,
     agentPort: agentPortStub,
     async close() {
+      bridge.wakeScheduler.dispose();
+      bridge.operatorReplies.close();
       for (const timer of timers) clearTimeout(timer);
       await bridge.flushOutbox();
       bridge.deliveryJournal.close();

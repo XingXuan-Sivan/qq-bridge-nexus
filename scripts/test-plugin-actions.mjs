@@ -25,6 +25,7 @@ import { registerTools, toolSpecs } from '../src/actions/project.mjs';
   await check({}, { ...receipt, key: 'other' });
   await check({}, { ...receipt, finished: false });
   await check({}, { ...receipt, queued: true });
+  await check({}, { ...receipt, next: 'operatorReply' });
   await check({}, receipt, { kind: 'block' });
   await check({}, receipt, { kind: 'accept', content: [] });
   await check({}, receipt, undefined, true);

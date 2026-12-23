@@ -134,7 +134,7 @@ builtin-plugins/<id>/          # 或 plugins/<id>/
 | --- | --- | --- |
 | `enabled` | `true` | 内核总开关；关掉后所有插件停用 |
 | `watch` | `false` | 开发用文件监听：只重载变更的那个插件，500 ms 内的连发合并成一次 |
-| `limits.hookTimeoutMs` | `2000` | 单次钩子/页面接口执行上限（100–10000） |
+| `limits.hookTimeoutMs` | `2000` | 单次钩子执行上限与未声明时限的页面接口默认值（100–10000） |
 | `limits.maxPlugins` | `32` | 加载上限（1–128） |
 | `limits.observeQueue` | `256` | 每个插件的事件队列长度（8–1024）；满了丢最旧的一条并记 `observe-dropped` |
 | `limits.prepareBudgetMs` | `700` | 一次唤醒内所有节点 `prepare` 共用的总预算（100–5000）；超出的节点这一轮没有数据 |
@@ -207,6 +207,7 @@ builtin-plugins/<id>/          # 或 plugins/<id>/
   - 节点可在空结果时调用 `report?.(code)`，只接收 `no-trigger`、`no-match`、`unbound`、`disabled`、`unavailable`、`timeout`。有正文时按实际渲染记账。`continuity` 同时覆盖段内续谈和回合内追加，后者仅在统计中称为 `midturn`。来源表按已受理的投递统计，排除不适用时机。预览返回 `blocks`，不调用 `prepare`，也不写台账。
   - 需要参与段内续谈的插件，在清单 `prompt.blocks` 与 `ctx.prompt.register` 中同时声明 `when: { profiles: ['wake', 'continuity'] }`。只在续谈时使用可仅填 `continuity`。段内新回合、向在途回合追加消息都使用 `continuity`。`reason` 可能仍是本次入站的具体原因，避免只匹配名为 `continuity` 的原因。新消息提供当轮 `trigger` 和已生效的人格 `role`。缺少合适的材料时返回空串，标签由宿主统一包装。
   - 在途追加沿用会话、角色变更校验及限时。退役或换角期间取回的结果不投递，后到的消息不会被先前的取数消费。续谈示例见 `scripts/test-prompt-trigger.mjs`。
+  - 撤回时，宿主会使包含已定位原话或引用的待投快照失效。插件如果保留短期追问材料，也需要订阅 `message.revoked` 并使对应会话的在途查询失效。HTTP 请求即使在超时或取消后成功返回，也不得使用迟到的正文。已送达外部服务的原文遵守各服务的撤回与遗忘协议。见 `scripts/test-soulkit-prompt-journey.mjs`。
   - `render(ctx)` 在装配时同步跑，只读 `ctx.prepared` 与装配上下文，返回字符串。
   - 插件顶层节点不写 `order`（位次由插件区决定）；不能占用保留名；一个节点归谁由内核按来源填写，插件不能自报。
 - 出站：`ctx.message.send(key, payload, options)` —— `payload` 只接受字符串、单个段或段数组；段校验、能力降级、`onOutboundTransform` 在内核里做完才发出去，返回 `messageId` 或 `null`。`options` 只认 `timeoutMs`；回执里的 `origin` 由宿主固定为 `plugin`、分片位置由宿主给 —— 插件不能自报这两项。
@@ -220,7 +221,7 @@ builtin-plugins/<id>/          # 或 plugins/<id>/
   - `error.code` 闭集：`blocked_url`（网址非法，或指向链路本地/元数据地址）、`network`（DNS/连接/TLS 失败，或读到一半断开）、`timeout`、`aborted`（调用方取消）、`redirect`（跟随跳转时落到不允许的地址，或超过跳转上限）、`too_large`（响应体超过 `maxBytes`，边读边限）、`invalid_json`（声明了 `json: true` 但正文不是合法 JSON）。
   - `timeoutMs` 200–30000（默认 5000）；`maxBytes` 1 KiB–2 MiB（默认 256 KiB）。
   - `redirect` 默认 `'manual'`：不跟跳转，3xx 与 `location` 原样返回；传 `'follow'` 时每次跳转都重新过地址校验，最多 3 跳。
-- 页面接口：`ctx.console.route({ method, path, handler })` —— `method` ∈ `GET`/`POST`/`PATCH`/`DELETE`，`path` 以 `/` 开头且不含 `..` 或 `?`，挂在 `/plugin-api/<id><path>`；`handler({ query, body, headers })` 返回 `{ json }` / `{ text }` / `{ status }`，响应体上限 256 KiB。
+- 页面接口使用 `ctx.console.route({ method, path, handler, timeoutMs?, maxBytes? })`。允许 GET、POST、PATCH、DELETE。路径以 `/` 开头且不含 `..` 或 `?`，挂在 `/plugin-api/<id><path>`。处理函数接收 `{ query, body, headers, signal }`，返回 `{ json }`、`{ text }` 或 `{ status }`。限时默认继承钩子设置，可按路由声明 100–60000 整数毫秒。响应体按 UTF-8 字节计量，默认 256 KiB，可声明 1 KiB 至 2 MiB。数值越界拒绝注册。路由超时返回 504，超时或卸载时取消信号。下游读取应传递该信号。写入可能已完成，超时后先核对结果，禁止自动重复写入。此处的时限不增加聊天取数预算。
 
 ## 8 控制台
 
@@ -262,7 +263,11 @@ builtin-plugins/<id>/          # 或 plugins/<id>/
 
 插件决定首次请求的时机。宿主按插件建可见工作区，按插件、用途、实例、`channel`、预设及模型配置复用已正常完成的会话。`channel` 由插件提供，必须是 64 位小写十六进制摘要。来源或授权边界变化时必须更换摘要。此模式保留应用中的会话历史，应用可能保存输入、输出并加载工具或其他上下文。DSH 0.2.2-rc.2 的 `SessionCreateRequest` 没有 `mcpServers` 参数，无法靠空列表禁用工具。需要强隔离时只能选择声明并核验 `task` 的端口。
 
-宿主在投递前登记等待者和订阅。普通端口的 `ok:true,isCommand:false` 只代表投递回执，还要取得同一会话、同一编号回合的实时开始、非空输出和正常结束。DSH 还校验 `user/message` 回显的输入标识。快照仅补记已知回合的用量。人工插入、工具、审批、提问、模型不一致和未正常结束都会阻止交付。超时、取消或回合归属不明时停止复用该会话，无法按请求号取消的平台可能仍在运行。成功回执在本进程保留至多 10 分钟、最多 128 条，重启或淘汰后查询返回 `expired`，保留执行及计量引用。
+宿主在投递前登记等待者和订阅。普通端口的 `ok:true,isCommand:false` 只代表投递回执，还要取得同一会话、同一编号回合的实时开始、非空输出和正常结束。DSH 还校验 `user/message` 回显的输入标识。快照仅补记已知回合的用量。人工插入、审批、提问、模型不一致和未正常结束都会阻止交付。工具事件仅允许一次由适配器识别的内置上下文压缩，必须在同轮确认输入后开始、按调用号取得明确成功回执，再获得最终文本和正常结束。完成压缩后停止复用。受限任务仍禁止所有工具和压缩。
+
+**专用会话生命周期**。同分区最多复用至 24 轮。下次投递会让累计输入超过 80,000 个 UTF-16 码元、累计值不可核实或空闲 24 小时，均换新会话。单次输入限制独立生效。超时、取消或回合归属不明时停止复用，无法按请求号取消的平台可能仍在运行。成功回执在本进程保留至多 10 分钟、最多 128 条，重启或淘汰后查询返回 `expired`。最后一次请求结束 120 秒后，宿主通过 `events.forget(sessionId,{close:true})` 释放专用订阅。保留执行与计量引用。
+
+只有支持 `session` 且实现 `archiveOwnedSession` 的应用可自动归档。宿主按实例和工作区保留最近 10 个已退役的专用会话，另保留在用、状态不明和受保护的会话。适配器核对完整回合、请求号、工作区和置顶状态，跳过人工介入，不强停或删除会话。归档进度写入任务索引，不重发请求。详见[归档与复查](../design/MEMORY_AGENT_PROCESSING.md#专用会话的轮换与归档)。
 
 **幂等与计量** 适用于专用会话和受限任务。两者共用插件、用途、操作号和尝试号组成的幂等键，先登记再投递。状态为 `preparing/sending/accepted/running/completed/failed/unknown/cancelled/expired`。重复尝试只查证，不重新发问。相同身份不同内容一律拒绝。失败后先查状态，`unknown` 可能计费，不能自行重试。任务审计只含插件、用途、阶段、短号、模型、长度、排队、耗时和脱敏故障。索引 `state/plugin-agent-tasks.sqlite` 不存输入、候选或访问令牌。计量沿用 Token 账本，按 `plugin:direct:<pluginId>.<key>` 和 `usageRef` 关联步骤、重试与迟到用量。内部事件不进入聊天和对话订阅。
 

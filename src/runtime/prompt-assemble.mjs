@@ -87,7 +87,9 @@ export function assemblePrompt({ tree, history = null, config = {}, fold, key = 
       return { body: '', status: 'timing' };
     }
     if (!node.effectiveEnabled) {
-      reportNodes.push({ ...base, status: 'off', chars: 0, reason: 'ancestor' });
+      reportNodes.push({ ...base, status: 'off', chars: 0, reason: node.enabled ? 'ancestor' : 'disabled' });
+      // 子项保留各自的选择，预览也应显示本轮实际停用的全部节点。
+      for (const child of node.children ?? []) renderNode(child);
       return { body: '', status: 'off' };
     }
     if (node.delivery?.mode === 'pull') {
@@ -147,9 +149,13 @@ export function assemblePrompt({ tree, history = null, config = {}, fold, key = 
   }
 
   const roots = [];
+  const tags = [];
   for (const root of tree.roots) {
     const result = renderNode(root);
-    if (result.body) roots.push(result.body);
+    if (result.body) {
+      roots.push(result.body);
+      if (root.tag) tags.push(root.tag);
+    }
   }
   if (roots.length === 0) fail('提示词树渲染为空，拒绝发送空提示词', 'PROMPT_EMPTY');
 
@@ -160,7 +166,7 @@ export function assemblePrompt({ tree, history = null, config = {}, fold, key = 
     text, system,
     report: {
       nodes: reportNodes,
-      tags: tree.roots.filter((root) => root.tag).map((root) => root.tag),
+      tags,
       totalChars,
       totalWarn: config.totalWarn ?? 20000,
       overWarn: totalChars > (config.totalWarn ?? 20000),

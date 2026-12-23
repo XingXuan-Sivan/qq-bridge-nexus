@@ -62,7 +62,7 @@ export function createDshEventPlane({ getClient, approvals }) {
   // user/message 只有 source.rpcId，没有 turn。按同一会话事件顺序归到最近打开的回合。
   const openTurns = new Map();
   // follow 只排队发送订阅请求。新专用会话等开场快照到达后才允许投递，
-  // 否则早回包可能全部落入历史。forget 只取消重连意愿，现有流仍然有效。
+  // 否则早回包可能全部落入历史。释放短期订阅后必须等新流的快照。
   const ready = new Map(); // sessionId -> 实际收到开场快照的 streamId
   const opening = new Map();
   function follow(sessionId,{waitForSnapshot = false,signal} = {}) {
@@ -147,9 +147,15 @@ export function createDshEventPlane({ getClient, approvals }) {
 
       case 'assistant/message': {
         const out = [];
-        const text = blocksToText(event.data?.message?.content);
+        const message = event.data?.message;
+        const text = blocksToText(message?.content);
+        // 同一轮可能有多次助手发言。工具前的说明和中断的片段都不能当成收尾回应。
+        const visibleReply = message?.role === 'assistant' && !event.data?.interrupted &&
+          Array.isArray(message.content) && message.content.every(block =>
+            block?.type === 'reasoning' || block?.type === 'text' && typeof block.text === 'string');
         const source = event.data?.message?.source;
         if (text || event.data?.interrupted) out.push({ kind:'text',sessionId,turn,delta:text,final:true,
+          ...(visibleReply ? {visibleReply:true} : {}),
           ...(source?.model ? {model:source.model} : {}),
           ...(source?.provider ? {provider:source.provider} : {}),
           ...(event.data?.interrupted ? {interrupted:true} : {}) });
@@ -195,6 +201,7 @@ export function createDshEventPlane({ getClient, approvals }) {
           turn,
           callId: event.data?.callId,
           name: clean(event.data?.name),
+          ...(event.data?.name === 'compress' ? {contextMaintenance:true} : {}),
           phase: 'start',
           args: event.data?.arguments ?? event.data?.input,
         }];
@@ -212,6 +219,7 @@ export function createDshEventPlane({ getClient, approvals }) {
           callId: message.source?.callId,
           phase: 'end',
           ok: !failed,
+          ...(compressed && message.isError===false && !failed ? {contextMaintenance:true} : {}),
           error: failed ? clean(block?.text ?? block?.error ?? message.error) : '',
         }];
         if (compressed && !failed) result.push({
@@ -361,11 +369,12 @@ export function createDshEventPlane({ getClient, approvals }) {
   return {
     mux,
     follow,
-    forget(sessionId) {
+    forget(sessionId,options) {
       compressions.delete(sessionId);
       retryAxis.delete(sessionId);
       openTurns.delete(sessionId);
-      return getClient().events.forget(sessionId);
+      if (options?.close) ready.delete(sessionId);
+      return getClient().events.forget(sessionId,options);
     },
     sessionEvents,
     snapshotEvent,

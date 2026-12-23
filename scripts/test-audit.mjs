@@ -122,6 +122,9 @@ const tests = [
   // 插件内核（v1.2.0）：清单/配置坏输入只降级、钩子超时隔离、人格 provider 注册表、关闭流程。
   // 插件内核与配置 schema：清单校验、默认值/边界、无 schema 兼容。
   'test-plugin-kernel.mjs',
+  'test-soulkit-embedded.mjs',
+  'test-soulkit-prompt-journey.mjs',
+  'test-soulkit-recovery.mjs',
   'test-plugin-config-schema.mjs',
   // 内置插件（soulkit-memory / slang）从 builtin-plugins 真实装载：能力注册、写一条、渲染一次、读回来。
   'test-builtin-plugins.mjs',
@@ -284,6 +287,8 @@ const tests = [
   'test-scheduling-config.mjs', 'test-send-limit.mjs', 'test-send-limit-console.mjs',
   'test-message-inject.mjs',
   'test-backfill.mjs',
+  'test-operator-replies.mjs',
+  'test-prompt-switches.mjs',
   'test-role-per-key.mjs',
   'test-dsh-auth-hint.mjs',
   'test-prompt-fold.mjs', 'test-prompt-tree.mjs', 'test-core-nodes.mjs', 'test-prompt-assemble.mjs', 'test-wake-delivery.mjs', 'test-prompt-api.mjs',

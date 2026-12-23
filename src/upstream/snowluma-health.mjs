@@ -18,6 +18,7 @@ const DEFAULT_HEARTBEAT_MS = 30_000;
 
 export function createSnowlumaHealth({
   log = () => {},
+  onLink = () => {},
   fetchImpl = (...args) => fetch(...args),
   silenceWarnMs = 10 * 60_000,
   statusPollMs = DEFAULT_STATUS_POLL_MS,
@@ -47,14 +48,22 @@ export function createSnowlumaHealth({
   /** 记下一次接收链路健康度。非布尔值忽略（老版本 SnowLuma 不报这个字段）。 */
   function noteReceiveHealth(good, source) {
     if (typeof good !== 'boolean') return;
+    if (state.good !== good) onLink('receive', good);
     state.good = good;
     state.goodSource = source;
     state.goodError = '';
     state.goodCheckedAt = now();
   }
 
-  function setConnected(value) { state.connected = Boolean(value); }
-  function setAccountOnline(value) { if (typeof value === 'boolean') state.accountOnline = value; }
+  function setConnected(value) {
+    if (state.connected !== Boolean(value)) onLink('transport', Boolean(value));
+    state.connected = Boolean(value);
+  }
+  function setAccountOnline(value) {
+    if (typeof value !== 'boolean') return;
+    if (state.accountOnline !== value) onLink('account', value);
+    state.accountOnline = value;
+  }
   function setReceiveError(message) { state.goodError = String(message ?? ''); }
 
   /** 供 /api/status 与控制台使用的只读快照。 */

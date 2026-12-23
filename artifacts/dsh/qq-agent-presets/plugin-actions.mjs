@@ -51,7 +51,8 @@ export async function concludeBridgeTurn(exec, result, next) {
   if (content?.length !== 1 || content[0]?.type !== 'text') return decision;
   let data;
   try { data = JSON.parse(content[0].text); } catch { return decision; }
-  if (data?.ok !== true || data.key !== args.key ||
+  // 桥接结账后还可能有仅供操作者查看的本地短答，此时必须让模型继续。
+  if (data?.ok !== true || data.key !== args.key || data.next != null ||
       !['silent', 'replied', 'deferred'].includes(data.terminal) ||
       (send && (data.finished !== true || data.queued !== false || data.terminal !== 'replied'))) return decision;
   exec.concludeTurn();

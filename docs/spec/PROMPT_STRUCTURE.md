@@ -65,7 +65,8 @@ notice → identity → persona → safety → mechanics → style → situation
 - 跨来源只能「并列」或「挂到锚点」，没有插进其他来源子树的语义。
 - `tag` 由路径决定：顶层节点 = `id`；子节点取祖先中 `section:true` 的最后一个；同层同名同 owner 才合并。节点 `id` 投影内唯一，跨来源重复直接报错。
 - 约束：深度 ≤ 3；`parent` 必须存在且同 owner（合法挂载除外）；成环/超深/重复 `id`/重复顶层 `tag` 由建树报错。
-- `required` 集合：`identity`、`safety`、`actions`；缺失在装配报告里记 `contract.missing`，不静默。
+- 当前核心节点均可按配置启停。`safety`（能力边界）和 `actions`（动作）默认开启，可独立关闭。开关只决定提示词正文，实际工具权限、会话令牌、操作授权和回执仍由执行链路核验。
+- 动作下的 `actions.turn`（回合）、`actions.list`（动作清单）和 `actions.outbox`（待发）各有开关。关闭动作组会暂停全部子项，重新开启后恢复各自设置。子项均无正文时省略整个 `<actions>` 节。
 
 ## 4. 回合与过滤
 
@@ -135,10 +136,12 @@ GET   /api/prompt/preview?key=…&profile=… → { text, system, blocks, chars,
 
 - `profiles` 为声明档案，`paths` 为回合筛选范围，`channels` 为可用位置，`deliveries` 按路径汇总近期结果。预览通过 `system` 与 `text` 分开返回预计系统段和脱敏消息，不执行取数，不确认送达。
 - `switchable` 由后端按「深度 ≤2 且非插件内部且非 required」计算；前端不硬编码。
-- `PATCH` 原子：任一 `id` 未知、不可关、数值越界 → 422，整批不写；成功返回新树。
+- `PATCH` 的每个开关只接受字符串 `id` 和布尔值 `enabled`。出现未知字段、未知节点、不可切换的节点或越界数值时，整批拒绝。写入 `config.json` 成功后才更新运行配置并返回新树，保存失败时继续使用原设置。
+- 树中的 `enabled` 是节点自身的选择，`effectiveEnabled` 同时考虑上级开关。插件页展示生效状态。预览按已保存配置生成，关闭的节点和子项显示 `off`，正文为零字。保存后重新预览即可检查下一轮内容。
 
 ## 10. 不变量与验收
 
+- `node --test scripts/test-prompt-switches.mjs` 用隔离的临时实例检查开关、重新加载、失败回滚、预览、模拟执行体接收的消息以及控制台权限。
 - `scripts/test-prompt-golden.mjs` 对时间与令牌归一化，再逐字核对 39 份输入的输出。
 - 标签：顶层 10 个框架节点出标签，插件顶层各一节；标签数不预设为 53。
 - 没有节点级上限、没有 `fit`/总量裁剪、没有因排序丢节点。

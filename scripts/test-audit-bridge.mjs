@@ -234,7 +234,7 @@ await test('语音发送受素材开关与平台能力双重限制', async h => 
         (response) => {
           let data = '';
           response.on('data', (chunk) => { data += chunk; });
-          response.on('end', () => resolve({ status: response.statusCode, body: data }));
+          response.on('end', () => resolve({ status: response.statusCode, body: data, headers:response.headers }));
         },
       );
       request.on('error', reject);
@@ -242,7 +242,12 @@ await test('语音发送受素材开关与平台能力双重限制', async h => 
       request.end(body === undefined ? undefined : JSON.stringify(body));
     });
     const adminOnly = { 'x-console-token': 'fixture-console-token' };
-    for (const [url,method,body] of [['/api/ops/conversations','POST',{}],['/api/ops/logs/storage','POST',{}],['/api/ops/logs/query','POST',{limit:1}]]) {
+    h.operatorReplies.note({role:'示例角色',text:'这本书好有趣。'});
+    const local = await call('/api/ops/operator-replies','GET',adminOnly);
+    assert.equal(JSON.parse(local.body).rows[0].text,'这本书好有趣。');
+    assert.match(local.headers['cache-control'],/no-store/);
+    assert.equal((await call('/api/ops/operator-replies','GET',{...adminOnly,'x-agent-call':'1'})).status,403);
+    for (const [url,method,body] of [['/api/ops/operator-replies','GET'],['/api/ops/conversations','POST',{}],['/api/ops/logs/storage','POST',{}],['/api/ops/logs/query','POST',{limit:1}]]) {
       const r=await call(url,method,adminOnly,body);
       assert.equal(r.status,200,url+' '+r.body.slice(0,120));
       assert.equal(JSON.parse(r.body).ok,true);

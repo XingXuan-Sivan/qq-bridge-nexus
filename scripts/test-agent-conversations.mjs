@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import os from 'node:os';
 import fs from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import { createAgentPort } from '../src/agent-side/port.mjs';
 import { createDshPort, DSH_AGENT_CAPABILITIES } from '../src/agent-side/adapters/dsh/port.mjs';
 import { createDshEventPlane } from '../src/agent-side/adapters/dsh/events-plane.mjs';
@@ -150,6 +151,167 @@ function fixture(t, {capabilities = DSH_AGENT_CAPABILITIES,maxLines,logs} = {}) 
   return {tasks:restart(),restart,pick,file,client,impl,plane,wire,dispatch,start,complete,message,
     creates,prompts,renames,responses,get ledger(){return ledger;}};
 }
+
+test('压缩后只交付已核对的同轮回答，再次请求改用新会话；其他工具、错配和中断仍拒绝',async t=>{
+  for (const issue of ['none','foreign','mismatch','missing','error','no-status','manual','interrupted','other-turn']) {
+    const {tasks,client,wire,start,message,prompts} = fixture(t);
+    client.onPrompt = (body,turn)=>{
+      start(body,turn);
+      const sid = body.sessionId;
+      wire(sid,'assistant/message',{turn,step:1,message:{content:[{type:'tool-call'}]},usage:{output:3}});
+      wire(sid,'tool/call',{turn,name:issue==='foreign'?'another':'compress',callId:'c'});
+      if (issue==='manual') wire(sid,'user/message',{source:{kind:'user',rpcId:'elsewhere'}});
+      if (issue!=='missing') wire(sid,'tool/result',{turn:issue==='other-turn'?turn+1:turn,
+        message:{source:{callId:issue==='mismatch'?'d':'c'},isError:issue==='no-status'?undefined:issue==='error',content:[{type:'text'}]}});
+      wire(sid,'assistant/message',message(turn,'result',{step:2,interrupted:issue==='interrupted'}));
+      wire(sid,'turn/end',{turn,reason:{kind:'completed'}});
+      return ok();
+    };
+    if (issue==='none') assert.equal((await tasks.ask(request)).text,'result');
+    else await assert.rejects(tasks.ask(request),undefined,issue);
+    delete client.onPrompt;
+    const next = await tasks.ask({...request,attempt:'2'});
+    assert.notEqual(next.sessionRef,prompts[0].sessionId);
+    assert.equal(prompts.length,2);
+  }
+});
+
+test('专用会话按累计输入和轮数换新，跨重启保留预算，不重发旧任务',async t=>{
+  const {tasks,restart,prompts} = fixture(t);
+  const first = await tasks.ask({...request,text:'x'.repeat(45000)});
+  const loaded = restart();
+  const second = await loaded.ask({...request,attempt:'2',text:'y'.repeat(45000)});
+  assert.notEqual(second.sessionRef,first.sessionRef);
+  for (let i=3;i<=25;i++) {
+    const result = await loaded.ask({...request,attempt:String(i)});
+    assert.equal(result.sessionRef,second.sessionRef);
+  }
+  const last = await loaded.ask({...request,attempt:'26'});
+  assert.notEqual(last.sessionRef,second.sessionRef);
+  assert.equal(prompts.length,26);
+});
+
+test('跨重启限速归档已轮换的专用会话，完整保留 10 个近期历史、活动与人工干预项',async t=>{
+  let clock = Date.now();
+  t.mock.method(Date,'now',()=>clock);
+  const {tasks,pick,client,prompts,restart} = fixture(t);
+  for (let i=1;i<=21;i++) {
+    clock+=100;
+    await tasks.ask({...request,attempt:String(i),text:'x'.repeat(50000)});
+  }
+  const existing = new Set(['s7']);
+  const archived = [], examined = [];
+  client.workspaceRegistry = async()=>({
+    workspaces:[{workspaceId:'plugin-indexer',sessionIds:prompts.map(p=>p.sessionId).filter(s=>s!=='s4')}],
+    archivedSessionIds:[...existing],pinnedSessionIds:['s3'],
+  });
+  client.callUnary = async(method,{address:{sessionId:sid}})=>{
+    assert.equal(method,'session/events');
+    examined.push(sid);
+    const {requestId} = prompts.find(p=>p.sessionId===sid);
+    const records = [
+      ['session/title',{title:'private-title'}],
+      ['turn/start',{turn:1}],
+      ['user/message',{source:{kind:'user',rpcId:sid==='s2'?'manual':requestId}}],
+      ['turn/end',{turn:1,reason:{kind:'completed'}}],
+    ];
+    if (sid==='s5') records.push(['session/title',{title:'hand-edited'}]);
+    if (sid==='s6') records.push(['turn/start',{turn:2}]);
+    return ok({hasMore:sid==='s8',records:records.map(([type,data],seq)=>({type:'event',event:{seq,type,data}}))});
+  };
+  client.workspace.archiveSession = async payload=>{
+    const {sessionId} = payload;
+    archived.push(payload);
+    if (sessionId==='s9' && archived.filter(a=>a.sessionId===sessionId).length===1)
+      return {result:{ok:false,error:{code:'workspace/session-active'}}};
+    existing.add(sessionId);
+    return ok({archivedSessionIds:[...existing]});
+  };
+  clock+=5*60000;
+  const loaded = restart();
+  assert.equal(typeof loaded.maintain,'function');
+  pick.instance='two';
+  await loaded.maintain();
+  assert.equal(examined.length,0);
+  pick.instance='one';
+  await Promise.all([loaded.maintain(),loaded.maintain()]);
+  assert.deepEqual(archived,[{sessionId:'s1'}]);
+  for (let i=0;i<10;i++) {clock+=60000;await loaded.maintain();}
+  assert.deepEqual([...existing].sort(),['s1','s10','s7']);
+  assert.equal(archived.filter(a=>a.sessionId==='s9').length,1);
+  assert.ok(examined.every(s=>Number(s.slice(1))<=10));
+  clock+=2*3600000;
+  const reopened = restart();
+  for (let i=0;i<10;i++) {clock+=60000;await reopened.maintain();}
+  assert.deepEqual([...existing].sort(),['s1','s10','s7','s9']);
+  assert.deepEqual(archived.map(a=>a.sessionId),['s1','s9','s10','s9']);
+  assert.equal(reopened.owner('s1').key,'plugin:direct:indexer.extract');
+});
+
+test('旧索引迁移后仅处理可证明的历史失败与压缩回合，缺帧、人工切换及未知请求保持可见',async t=>{
+  let clock=Date.now();
+  t.mock.method(Date,'now',()=>clock);
+  const logs=[];
+  const record=(event,fields,message,level)=>logs.push({event,fields,message,level});
+  const {tasks,prompts,restart,file,client} = fixture(t,{logs:{record,...incidentLog(record)}});
+  for(let i=1;i<=16;i++) {
+    clock+=100;
+    await tasks.ask({...request,attempt:String(i),channel:i.toString(16).padStart(64,'0')});
+  }
+  tasks.close();
+  const db=new DatabaseSync(file);
+  assert.doesNotThrow(()=>db.prepare('INSERT INTO conversations VALUES (?,?,?,?)'),'保留现有会话索引的写入方式');
+  db.exec('DROP TABLE IF EXISTS conversation_archives');
+  db.exec("UPDATE attempts SET data=json_remove(data,'$.sessionInput','$.titleDigest')");
+  for(const [sid,status] of [['s1','failed'],['s2','cancelled'],['s3','unknown']]) {
+    db.prepare("UPDATE attempts SET data=json_set(data,'$.status',?) WHERE json_extract(data,'$.sessionRef')=?").run(status,sid);
+    db.prepare("UPDATE conversations SET partition=NULL WHERE session=?").run(sid);
+  }
+  db.close();
+  const sent = [];
+  let unavailable = true;
+  client.workspaceRegistry=async()=>({
+    workspaces:[{workspaceId:'plugin-indexer',sessionIds:prompts.map(p=>p.sessionId)}],archivedSessionIds:[],pinnedSessionIds:[],
+  });
+  client.callUnary = async(method,{address:{sessionId:sid}})=>{
+    const {requestId} = prompts.find(p=>p.sessionId===sid);
+    const records=[
+      ['session/title',{title:'fixture'}],
+      ['turn/start',{turn:1}],
+      ['user/message',{source:{kind:'user',rpcId:requestId}}],
+      ...(sid==='s2' ? [
+        ['tool/call',{turn:1,name:'compress',callId:'a'}],
+        ['tool/result',{turn:1,message:{source:{callId:'a'},isError:false}}],
+      ]:[]),
+      ...(sid==='s5'?[['model/selection',{model:'manual'}]]:[]),
+      ...(sid==='s6'?[['user/changed',{turn:1}]]:[]),
+      ['turn/end',{turn:1,reason:{kind:sid==='s1'?'error':'completed'}}],
+    ];
+    return ok({hasMore:false,records:records.map(([type,data],i)=>({type:'event',event:{seq:sid==='s4'&&i===3?4:i,type,data}}))});
+  };
+  client.workspace.archiveSession=async({sessionId})=>{
+    sent.push(sessionId);
+    if (unavailable) return {result:{ok:false,error:{code:'denied',message:'private-raw-error'}}};
+    return ok({archivedSessionIds:[sessionId]});
+  };
+  const loaded=restart();
+  await loaded.maintain();
+  assert.deepEqual(sent,[]);
+  clock+=25*3600000;
+  for(let i=0;i<6;i++) await loaded.maintain();
+  assert.deepEqual(sent,['s1','s2']);
+  const visible=()=>logs.filter(l=>l.level!=='DEBUG').map(l=>l.level);
+  assert.deepEqual(visible(),['ERROR']);
+  unavailable=false;
+  clock+=31*60000;
+  for(let i=0;i<4;i++) await loaded.maintain();
+  assert.deepEqual(visible(),['ERROR','INFO']);
+  assert.doesNotMatch(JSON.stringify(logs),/private-/);
+  const traces=logs.filter(l=>l.event==='agent-task.archive' && l.fields.kind==='archived');
+  assert.equal(traces.length,2);
+  assert.ok(traces.every(l=>l.level==='DEBUG'));
+  assert.doesNotMatch(JSON.stringify(traces),/private-/);
+});
 
 test('DSH 无隔离证明时可查询普通会话能力，缺工作区、模型或预设均拒绝',async t=>{
   const {tasks,pick,file,prompts} = fixture(t);

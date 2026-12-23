@@ -339,6 +339,9 @@ export function createHostApi({ id, version, permissions, config, stateDir, log,
         outer.addEventListener('abort', onAbort, { once: true });
       }
       const timer = setTimeout(() => controller.abort(), timeoutMs);
+      // 个别传输实现会在取消后正常返回响应或最后一段正文，不能把迟到内容交给插件。
+      const cancelled = () => outer?.aborted ? fail('aborted', '请求已取消')
+        : fail('timeout', `请求超过 ${timeoutMs}ms`);
       try {
         let url;
         try {
@@ -361,6 +364,10 @@ export function createHostApi({ id, version, permissions, config, stateDir, log,
             if (outer?.aborted) return fail('aborted', '请求已取消');
             if (controller.signal.aborted) return fail('timeout', `请求超过 ${timeoutMs}ms`);
             return fail('network', `请求失败：${error?.message ?? error}`);
+          }
+          if (controller.signal.aborted) {
+            void Promise.resolve().then(()=>response.body?.cancel?.()).catch(()=>{});
+            return cancelled();
           }
           const location = response.headers?.get?.('location');
           if (!follow || !REDIRECT_STATUSES.has(response.status) || !location) break;
@@ -391,6 +398,7 @@ export function createHostApi({ id, version, permissions, config, stateDir, log,
         }
         if (read.overflow) return fail('too_large', `响应超过 ${maxBytes} 字节`, response.status, headers);
 
+        if (controller.signal.aborted) return cancelled();
         const wantJson = options.json === true;
         let json = null;
         if (read.body.trim()) {

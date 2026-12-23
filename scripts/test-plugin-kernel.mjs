@@ -973,6 +973,28 @@ export function activate(ctx) {
 }
 `;
 
+test('控制台独立时限会中止下游，普通路由保留默认容量', async () => {
+  const { root, pluginsDir } = makeTempRoot();
+  writePlugin(pluginsDir,'panel',`
+    export function activate(ctx) {
+      let stopped=false;
+      ctx.console.route({path:'/slow',timeoutMs:100,handler:({signal})=>new Promise(resolve=>{
+        signal.addEventListener('abort',()=>{stopped=true; resolve({status:200});});
+      })});
+      ctx.console.route({path:'/check',handler:()=>({json:{stopped}})});
+      ctx.console.route({path:'/large',handler:()=>({text:'x'.repeat(256*1024+1)})});
+      return {};
+    }`, { permissions:['console:page'],hooks:[] });
+  const kernel=await startKernel(root);
+  try {
+    await kernel.init();
+    const get=path=>kernel.handleConsoleRoute('panel','GET',path);
+    assert.equal((await get('/slow')).status,504);
+    assert.equal((await get('/check')).json.stopped,true);
+    assert.equal((await get('/large')).status,500);
+  } finally {await kernel.shutdown();fs.rmSync(root,{recursive:true,force:true});}
+});
+
 const MESSAGE_INDEX = `
 export function activate(ctx) {
   return {

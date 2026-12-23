@@ -61,7 +61,7 @@
 完成记录（2026-12-08）：
 
 - 目录 `src/runtime/prompt-core-nodes.mjs`：28 个节点的 `id/parent/order/label/profiles/fold/required/sectionAttrs`，含 `actions` 拆分、`stickers` 稳定/实时拆分、`snapshot` 两节点、`people` 升顶层。
-- 目录测试 `scripts/test-core-nodes.mjs` 6/6：id 唯一、无 `core-` 旧 id、父节点/锚点、order 与 profile 互斥、required 只有 `safety`/`actions`、`persona` 不出现。
+- 目录测试 `scripts/test-core-nodes.mjs` 检查节点唯一性、锚点、顺序、档案及动作组与能力边界的可切换性。接口、保存与投递联测见 `scripts/test-prompt-switches.mjs`。
 - bridge 已按目录注册核心节点，并与 kernel/插件共用同一份 `promptNodeRegistry`；`coreNodeDefinitions()` 转换 26 个旧闭包，`buildWakePromptV2`/`deliverPrompt` 走 `assemblePrompt`。
 - `snapshot.messages` / `snapshot.media` / `notice.scheduling` 三处手推已归位；`notice.persona-refresh` 改为顶层 `<persona>`。
 - 验证：golden 13 变体逐字节；`test-core-prompt-blocks`、`test-prompt-golden`、`test-turn-contract` 全绿；合并后 prompt 门禁 150/150。

@@ -56,7 +56,7 @@
 - `id` 不合法、`id` 与 `parent` 不构成前缀、`render` 非函数：注册失败。
 - `tag` 不单独声明：顶层 tag=`id`，子节点 tag=`id` 的最后一段；内联节点不产出标签，tag 只用于控制台与日志。
 - `source`、`owner`、`depth`、`tag` 由注册表算，节点不得自报。
-- `required` 只允许核心的 `identity`、`safety`、`actions`；插件/平台声明直接拒绝。
+- 核心的 `safety` 和 `actions` 均可独立启停，默认开启。`actions.turn`、`actions.list`、`actions.outbox` 跟随动作组的生效状态，并各自保留开关值。
 
 ### 3.2 投递
 
@@ -255,8 +255,6 @@ prompt:
     style:
       file: style.md
       profiles: [wake, context]
-  contract:
-    requires: [identity, safety, actions]
 ```
 
 - P0：平台注册 `mechanics`、`style` 两个顶层节点，`source='platform:<id>'`，`fold:auto`，内容来自资产文件；缺文件用 `fallback`；两者都缺 → 该节空，不报错。

@@ -34,6 +34,7 @@ const STATUS_LABEL = {
 let payload = null;
 let sessions = [];
 let initial = new Map();
+let previewId = 0;
 
 function el(id) {
   return document.getElementById(id);
@@ -63,6 +64,7 @@ function typeCell(row) {
 function enabledCell(row) {
   const disabled = !row.switchable;
   return `<button class="field-switch" type="button" role="switch" data-field data-node-enabled="${esc(row.id)}"
+    aria-label="${esc(row.label || row.id)}"
     aria-checked="${row.enabled ? 'true' : 'false'}"${disabled ? ' disabled' : ''} title="${esc(row.switchable ? '' : `不可启停：${row.switchReason || ''}`)}">
     <span class="field-switch-track"></span><span>${row.enabled ? '开' : '关'}</span></button>`;
 }
@@ -269,6 +271,13 @@ function collectPatch() {
   return { changes };
 }
 
+function clearSavedPreview() {
+  previewId += 1;
+  el('pbPreviewBody')?.replaceChildren();
+  const message = el('pbPreviewMsg');
+  if (message?.textContent) message.textContent = '配置已更新，请重新预览。';
+}
+
 async function saveGlobals() {
   const result = await api('/api/prompt/config', 'PATCH', {
     totalWarn: el('pbTotalWarn').valueAsNumber,
@@ -279,6 +288,7 @@ async function saveGlobals() {
   if (!result?.ok) throw new Error(result?.error || '保存失败');
   // 保留表格上的节点草稿、筛选和展开状态。
   payload = result;
+  clearSavedPreview();
 }
 
 async function save() {
@@ -289,6 +299,7 @@ async function save() {
     if (!result?.ok) throw new Error(result?.error || '保存失败');
     payload = result;
     renderTable();
+    clearSavedPreview();
     showConsoleToast('提示词节点已保存');
   } catch (error) {
     showConsoleToast(`保存失败：${error?.message || '未知错误'}`, 'danger');
@@ -319,6 +330,7 @@ function previewNodesTable(nodes) {
 }
 
 async function preview() {
+  const requestId = ++previewId;
   const key = el('pbPreviewKey')?.value?.trim();
   const profile = el('pbPreviewProfile')?.value || 'wake';
   const reason = el('pbPreviewReason')?.value || 'atMention';
@@ -333,6 +345,7 @@ async function preview() {
   try {
     const query = new URLSearchParams({ key, profile, reason });
     const result = await api(`/api/prompt/preview?${query.toString()}`);
+    if (requestId !== previewId) return;
     const chars = Number(result.chars) || 0;
     const threshold = Number(payload?.totalWarn) || 0;
     const tone = threshold > 0
@@ -347,6 +360,7 @@ async function preview() {
       ${pull.length ? `<div class="row">可按需读取 ${pull.map(row => tag(row.label)).join('')}</div>` : ''}
       ${previewNodesTable(result.blocks)}`;
   } catch (error) {
+    if (requestId !== previewId) return;
     if (msg) msg.textContent = `生成失败：${error?.message || '未知错误'}`;
     body.innerHTML = `<div class="meta err">${esc(error?.message || '未知错误')}</div>`;
   }
@@ -362,12 +376,12 @@ function renderCards() {
   host.innerHTML = [
     cardHtml({
       title: '提示词节点',
-      description: '按渲染顺序排列。右栏显示近 24 小时的带入次数、参与次数和最近状态。',
+      description: '开关只影响提示词内容，工具权限保持不变。关闭上级节点会暂停其子项，并保留子项设置。',
       body: '<div data-prompt-blocks-fields="table"></div>',
     }),
     cardHtml({
       title: '按会话预览',
-      description: '按当前会话预计下一轮内容。令牌已隐藏，动态取数和媒体处理仅在实发时执行。最近投递结果见上表。',
+      description: '按已保存的配置预览下一轮内容。令牌已隐藏，动态取数和媒体处理仅在实发时执行。最近投递结果见上表。',
       body: `<div data-prompt-blocks-fields="preview"></div>
       <div data-prompt-blocks-fields="previewOut"></div>`,
     }),

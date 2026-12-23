@@ -6,6 +6,7 @@ const STORE = 'capture';
 const NODE = 'soulkit-memory';
 const MAX_STATE_BYTES = 4 * 1024 * 1024;
 const SOULKIT_LIMIT = 1024 * 1024;
+const LIBRARY_RESPONSE_BYTES = 2 * 1024 * 1024;
 const SESSION_KEY = /^[a-z][a-z0-9_-]{0,63}(?:@[A-Za-z0-9_-]{1,80})?:[a-z][a-z0-9_-]{0,63}:[^\s:/\\]{1,128}$/;
 const ROLE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const INSTANCE = /^[A-Za-z0-9._-]{1,80}$/;
@@ -163,6 +164,34 @@ function redact(text, literals) {
     .replace(/(\[引用消息) id=[\w-]+(?=[（\]])/g, '$1');
   for (const literal of literals) value = value.replaceAll(literal, '[已脱敏]');
   return value;
+}
+
+// Keep the server's wording, attribution and warnings. Only remove complete
+// ranked entries, never clip a qualification or an unattributed quotation.
+function renderContext(result, budget) {
+  if (result?.status !== 'found' || typeof result.text !== 'string') return '';
+  const text = result.text;
+  if (text.length <= budget) return text;
+  const entries = new Set(Object.values(result.layers ?? {}).flatMap(rows =>
+    Array.isArray(rows) ? rows.filter(row => typeof row?.text === 'string').map(row => '- ' + row.text) : []));
+  const start = text.search(/^\[[^\n\]]+\]\n- /m);
+  if (start <= 0 || !entries.size) return '';
+  const preface = text.slice(0, start);
+  const sections = [];
+  let size = preface.length;
+  for (const section of text.slice(start).split('\n\n')) {
+    const [heading, ...lines] = section.split('\n');
+    if (!/^\[[^\n\]]+\]$/.test(heading) || lines.some(line => !entries.has(line))) return '';
+    let selected = '';
+    for (const line of lines) {
+      const extra = (selected ? '' : (sections.length ? '\n\n' : '') + heading) + '\n' + line;
+      if (size + extra.length > budget) continue;
+      selected += extra;
+      size += extra.length;
+    }
+    if (selected) sections.push(selected);
+  }
+  return sections.length ? preface + sections.join('') : '';
 }
 
 function renderHits(result, budget) {
@@ -404,7 +433,8 @@ function startSync(ctx, settings, request, ending, destinations, organization) {
         status, sync: !!card.sync, managed: !!card.bindingId };
     }) } };
   } });
-  ctx.console?.route({ method: 'POST', path: '/graph', handler: async ({ body }) => {
+  ctx.console?.route({ method: 'POST', path: '/graph', timeoutMs: 13000, maxBytes: LIBRARY_RESPONSE_BYTES,
+    handler: async ({ body, signal }) => {
     const { role } = body ?? {};
     const error = (status, message) => ({ status, json: { error: message } });
     if (!settings?.cards.some(card => card.role === role && active(card))) {
@@ -419,7 +449,9 @@ function startSync(ctx, settings, request, ending, destinations, organization) {
     const ids = new Set(routes.sort((a, b) => Number(b.dynamic) - Number(a.dynamic)).map(b => b.address.binding_id));
     for (const binding_id of ids) {
       try {
-        const reply = await request('graph', { role, binding_id, node }, 12000);
+        if (signal?.aborted) return error(504, '图谱读取已取消。');
+        const reply = await request('graph', { role, binding_id, node }, 12000, signal);
+        if (reply.error?.code === 'timeout') return error(504, '图谱读取超时，请稍后刷新。');
         if (reply.status === 403) continue;
         if (node && reply.status === 404) return error(404, '卡片已变更，请刷新记忆库。');
         if (reply.ok && reply.json?.role === role && (node
@@ -497,7 +529,7 @@ function startSync(ctx, settings, request, ending, destinations, organization) {
     })().finally(() => { batch = null; });
     return batch;
   }
-  ctx.console?.route({ method: 'POST', path: '/role-sync', handler: async ({ body }) => {
+  ctx.console?.route({ method: 'POST', path: '/role-sync', timeoutMs: 5000, handler: async ({ body }) => {
     const reject = (error, status = 409) => ({ status, json: { ok: false, error } });
     if (ending() || pending || batch) return reject('已有同步正在进行，请稍后重试');
     if (!identifier(body?.ref) || !identifier(body?.revision)) return reject('缺少人格卡引用或修订', 400);
@@ -511,7 +543,7 @@ function startSync(ctx, settings, request, ending, destinations, organization) {
     return ['updated', 'current'].includes(status) ? { json: { ok: true, status } }
       : reject('无法同步，请检查人格来源和本地修改', 503);
   } });
-  ctx.console?.route({ method: 'POST', path: '/sync', handler: async () => ({ json: await sync() }) });
+  ctx.console?.route({ method: 'POST', path: '/sync', timeoutMs: 60000, handler: async () => ({ json: await sync() }) });
   async function manage(body, card) {
     const { action, role, ...values } = body;
     const fail = (status, error) => ({ status, json: { error } });
@@ -536,7 +568,7 @@ function startSync(ctx, settings, request, ending, destinations, organization) {
     return { json:data };
   }
 
-  ctx.console?.route({ method:'POST', path:'/library', handler:async ({ body }) => {
+  ctx.console?.route({ method:'POST', path:'/library', timeoutMs:35000, maxBytes:LIBRARY_RESPONSE_BYTES, handler:async ({ body }) => {
     const card = settings?.cards.find(c => c.role === body?.role && active(c));
     if (!card?.bindingId || !['persona','save_persona','edit','preview','delete','preview_library','delete_library'].includes(body.action)) {
       return { status:400, json:{error:'请选择已配置人格来源的角色库。'} };
@@ -546,7 +578,7 @@ function startSync(ctx, settings, request, ending, destinations, organization) {
     pending = manage(body, card).finally(() => { pending = null; });
     return pending;
   } });
-  ctx.console?.route({ method:'POST', path:'/create', handler:async ({body}) => {
+  ctx.console?.route({ method:'POST', path:'/create', timeoutMs:20000, handler:async ({body}) => {
     const fail = (status,error) => ({ status, json:{error} });
     if (!settings?.creator || !ctx.roles) return fail(403, '外部服务未授权创建角色。');
     if (pending || batch || ending()) return fail(409, '正在同步，请稍后再试。');
@@ -645,7 +677,7 @@ export function activate(ctx) {
     if (!address || !token) return Promise.resolve({ ok:false, status:503 });
     return ctx.http.request(`${address}/v2/${route}`, {
       method: 'POST', json: true, redirect: 'manual', timeoutMs, signal,
-      ...(['graph', 'library', 'persona'].includes(route) ? { maxBytes: 2 * 1024 * 1024 } : {}),
+      ...(['graph', 'library', 'persona'].includes(route) ? { maxBytes: LIBRARY_RESPONSE_BYTES } : {}),
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     });
@@ -693,7 +725,13 @@ export function activate(ctx) {
   }
 
   function enqueue(event) {
-    if (ending || event.type === 'message.revoked') return;
+    if (ending) return;
+    if (event.type === 'message.revoked') {
+      // 上一轮也可能引用了撤回消息。只清会话内的短期话题，不删除服务端已接收的来源。
+      takeTopic(event.sessionKey);
+      return;
+    }
+    if (!settings.capture) return;
     const { binding, version } = settings.select(event.sessionKey,event.role) ?? {};
     if (!binding) return;
     const state = readState();
@@ -773,7 +811,9 @@ export function activate(ctx) {
   // Only the preceding wake in this session can disambiguate a short follow-up.
   // A topic is consumed once, never written to plugin state or replayed on restart.
   const topics = new Map();
+  const queries = new Map();
   function takeTopic(key) {
+    queries.delete(key);
     const previous = topics.get(key);
     if (previous) {
       clearTimeout(previous.timer);
@@ -799,10 +839,13 @@ export function activate(ctx) {
       ? WRITE_HINT : '';
     const query = (lookup ? text.replace(EXPLICIT_LOOKUP, '') : text).replace(/\s+/gu, ' ').trim().slice(0, 2000).trim();
     if (!query && lookup) { report?.('no-trigger'); return; }
+    const current = {};
+    queries.set(sessionKey,current);
     try {
       const timeoutMs = Math.min(settings.timeout, budgetMs ?? settings.timeout);
       if (timeoutMs <= 0) { report?.('timeout'); return; }
       const payload = { ...binding.address, query };
+      let topic;
       if (lookup) payload.limit = 3;
       if (!lookup && trigger?.author?.id) {
         const secret = ctx.state.read(STORE)?.aliasSecret;
@@ -814,16 +857,23 @@ export function activate(ctx) {
             if (previous?.binding.destination === binding.destination && previous.actor === actor && now >= previous.at
                 && now - previous.at < TOPIC_MS) payload.recent = [previous.query];
           } else if (query && !WRITE_REQUEST.test(query) && !/[\x00-\x1f\x7f]/u.test(query)) {
-            const timer = setTimeout(() => topics.delete(sessionKey), TOPIC_MS);
-            timer.unref?.();
-            topics.set(sessionKey, { binding, actor, at: now, query: Array.from(query).slice(0, 1000).join('').trim(), timer });
+            topic = { binding, actor, at: now, query: Array.from(query).slice(0, 1000).join('').trim() };
           }
         }
       }
       const result = await request(lookup ? 'search' : 'context', payload, timeoutMs, signal);
+      if (queries.get(sessionKey) !== current) return;
       if (!ending && !signal?.aborted && result?.ok) {
         if (!lookup) {
-          const memory = result.json?.status === 'found' && typeof result.json.text === 'string' ? result.json.text : '';
+          // 超时、取消和拒绝访问均不能成为下一轮追问的查询依据。
+          if (topic && ['found','no_match'].includes(result.json?.status)) {
+            const timer = setTimeout(() => {
+              if (topics.get(sessionKey)?.timer === timer) topics.delete(sessionKey);
+            }, TOPIC_MS);
+            timer.unref?.();
+            topics.set(sessionKey, { ...topic, timer });
+          }
+          const memory = renderContext(result.json, settings.budget);
           if (!writeHint && !memory) report?.('no-match');
           return [writeHint, memory].filter(Boolean).join('\n');
         }
@@ -834,6 +884,8 @@ export function activate(ctx) {
       if (!ending && !signal?.aborted) report?.(result?.error?.code === 'timeout' ? 'timeout' : 'unavailable');
     } catch (error) {
       if (!ending && !signal?.aborted) report?.(error?.name === 'TimeoutError' ? 'timeout' : 'unavailable');
+    } finally {
+      if (queries.get(sessionKey) === current) queries.delete(sessionKey);
     }
   }
 
@@ -842,13 +894,14 @@ export function activate(ctx) {
   registerMemoryActions(ctx, settings, request, () => ending);
   const organization = startOrganization(ctx,settings,request,role => !retired(ctx,settings.base,role));
   const stopSync = startSync(ctx, settings, request, () => ending, destinations, organization);
-  const unsubscribe = settings?.capture ? ctx.conversations.subscribe(enqueue) : null;
+  const unsubscribe = settings?.capture || settings?.recall ? ctx.conversations?.subscribe(enqueue) : null;
   const timer = settings?.capture ? setInterval(() => { void flush(); }, settings.period) : null;
   timer?.unref();
   function dispose() {
     stopped = ending = true;
     organization.stop();
     unsubscribe?.();
+    queries.clear();
     for (const key of topics.keys()) takeTopic(key);
     stopSync();
     settings?.local?.release();

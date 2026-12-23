@@ -7,7 +7,7 @@ function fixture() {
   const registry = createPromptRegistry();
   registry.register({ id: 'notice', parent: null, order: 10, label: '提醒', render: () => '' }, 'core');
   registry.register({ id: 'notice.backfill', parent: 'notice', order: 10, label: '补课', render: () => 'x' }, 'core');
-  registry.register({ id: 'safety', parent: null, order: 40, label: '安全', required: true, render: () => 's' }, 'core');
+  registry.register({ id: 'identity', parent: null, order: 40, label: '契约测试', required: true, render: () => 's' }, 'core');
   registry.register({ id: 'demo', parent: null, label: '演示插件', render: () => 'd' }, 'plugin:demo');
   registry.register({ id: 'demo.internal', parent: 'demo', order: 100, label: '内部', render: () => 'i' }, 'plugin:demo');
   return registry;
@@ -34,9 +34,9 @@ test('树文档：节点、父级、统计与生效状态', () => {
 
 test('树文档：required 与插件内部不可启停', () => {
   const doc = promptTreeDocument({ nodes: fixture().list(), config });
-  const safety = doc.nodes.find((row) => row.id === 'safety');
-  assert.equal(safety.switchable, false);
-  assert.equal(safety.switchReason, 'required');
+  const required = doc.nodes.find((row) => row.id === 'identity');
+  assert.equal(required.switchable, false);
+  assert.equal(required.switchReason, 'required');
   const internal = doc.nodes.find((row) => row.id === 'demo.internal');
   assert.equal(internal.switchable, false);
   assert.equal(internal.switchReason, 'plugin-internal');
@@ -62,7 +62,8 @@ test('PATCH 校验：合法补丁归一化，未知/越界/不可关节点整批
   });
   assert.throws(() => validatePromptPatch({ nope: 1 }, doc), /未知字段/);
   assert.throws(() => validatePromptPatch({ totalWarn: 10 }, doc), /1000/);
-  assert.throws(() => validatePromptPatch({ changes: [{ id: 'safety', enabled: false }] }, doc), /不可启停/);
+  assert.throws(() => validatePromptPatch({ changes: [{ id: 'identity', enabled: false }] }, doc), /不可启停/);
+  assert.throws(() => validatePromptPatch({ changes: [{ id: 'notice', enabled: false, enabld: true }] }, doc), /未知字段/);
   assert.throws(() => validatePromptPatch({ changes: [{ id: 'demo.internal', enabled: false }] }, doc), /不可启停/);
   assert.throws(() => validatePromptPatch({ changes: [{ id: 'missing', enabled: false }] }, doc), /未知节点/);
   assert.throws(() => validatePromptPatch({ changes: [{ id: 'notice.backfill', enabled: 'no' }] }, doc), /布尔/);

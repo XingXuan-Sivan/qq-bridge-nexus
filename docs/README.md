@@ -51,21 +51,21 @@
 | 文档 | 说明 | 更新 |
 | --- | --- | --- |
 | [消息链路重构 Spec](<spec/MESSAGE_LINK.md>) | 三份文档分工：MESSAGE_LINK_REWORK.md 讲为什么改（取证、缺陷、架构、验收口径）；MESSAGE_LINK_PROMPT_DIFF.md… | 2026-12-22 |
-| [消息调度](<spec/MESSAGE_PACING.md>) | — | 2026-12-17 |
+| [消息调度](<spec/MESSAGE_PACING.md>) | — | 2026-12-23 |
 | [消息可见性：图片、卡片与合并转发](<spec/MESSAGE_VISIBILITY.md>) | 本文保留消息段、卡片与转发的设计依据。 | 2026-12-16 |
 
 ### 调度
 
 | 文档 | 说明 | 更新 |
 | --- | --- | --- |
-| [会话调度内核规格](<spec/SCHEDULING_SPEC.md>) | 平台提供规范化信号，核心用一份策略和一个会话状态机决定何时开回合、何时追加、何时退场。 | 2026-12-17 |
+| [会话调度内核规格](<spec/SCHEDULING_SPEC.md>) | 平台提供规范化信号，核心用一份策略和一个会话状态机决定何时开回合、何时追加、何时退场。 | 2026-12-23 |
 
 ### 提示词
 
 | 文档 | 说明 | 更新 |
 | --- | --- | --- |
 | [提示词投递与体量](<spec/PROMPT_BUDGET.md>) | 提示词结构页回答三个问题。 | 2026-12-22 |
-| [提示词结构契约](<spec/PROMPT_STRUCTURE.md>) | 投递设计与隔离验证 · 体量与回执 · 人格来源 | 2026-12-22 |
+| [提示词结构契约](<spec/PROMPT_STRUCTURE.md>) | 投递设计与隔离验证 · 体量与回执 · 人格来源 | 2026-12-23 |
 
 ### 权限
 
@@ -153,7 +153,7 @@
 | 文档 | 说明 | 更新 |
 | --- | --- | --- |
 | [控制台：结构、组件与门禁](<spec/CONSOLE.md>) | 改 public/console/ 前先读本文。 | 2026-12-22 |
-| [桥接插件内核](<spec/PLUGIN_KERNEL.md>) | 插件是跑在桥接进程里的 .mjs 模块，只能通过 ctx 触碰桥接，不能访问 MCP、DSH 或 src/ 里的内部对象。 | 2026-12-22 |
+| [桥接插件内核](<spec/PLUGIN_KERNEL.md>) | 插件是跑在桥接进程里的 .mjs 模块，只能通过 ctx 触碰桥接，不能访问 MCP、DSH 或 src/ 里的内部对象。 | 2026-12-23 |
 | [插件市场契约](<spec/PLUGIN_MARKET.md>) | 插件市场是「索引 + 安装」两件事：索引是一份静态 JSON，任何第三方都能自己生成、自己托管；控制台只负责把某个源的索引读出来给人看，并把选中的条目装成本… | 2026-12-15 |
 | [配置模型：三条轴与存储分层](<spec/PROFILES_MODEL.md>) | 文中的字段名与文件路径都可在仓库里核对，语义争议以代码为准。 | 2026-12-22 |
 | [提问：并入请求总线](<spec/QUESTIONS.md>) | 本文是「提问」子系统的规格，已按 §11 落地（2026-11-29）。 | 2026-12-01 |
@@ -164,7 +164,7 @@
 | --- | --- | --- |
 | [新增用户平台](<guides/ADD_USER_PLATFORM.md>) | 对称于 Agent 侧（profiles/agent-platforms/<id>/ + src/agent-side/）。 | 2026-12-01 |
 | [管理命令与审批通道](<guides/ADMIN_CHANNEL.md>) | 代码：src/commands/admin.mjs（管理命令声明）· src/commands/{registry,gate,help}.mjs（注册表、闸… | 2026-12-17 |
-| [配置说明](<guides/CONFIGURATION.md>) | 0.4.2 口径：行为预设层已整层删除（档案列表、克隆、usedBy、备份目录、条目级 defaultBehavior 都不存在了）。 | 2026-12-19 |
+| [配置说明](<guides/CONFIGURATION.md>) | 0.4.2 口径：行为预设层已整层删除（档案列表、克隆、usedBy、备份目录、条目级 defaultBehavior 都不存在了）。 | 2026-12-23 |
 | [控制台离线预览与回归测试](<guides/CONSOLE-UI-TESTING.md>) | 这些脚本只读取控制台 HTML，使用内存中的演示数据模拟 API。 | 2026-12-07 |
 | [人际连续性：跨群认人、人物记忆、入群感知、跨群协作](<guides/CONTINUITY.md>) | 历史文档　以下内容仅记录退役前的行为。 | 2026-12-15 |
 | [控制中心](<guides/CONTROL_CENTER.md>) | 顶部「日志」提供桥接控制、日志和命令输入。 | 2026-12-19 |
@@ -175,7 +175,7 @@
 | [发布前隐私检查](<guides/PRIVACY.md>) | 这个项目在一台真实机器上运行过，工作树里天然散落着真实 QQ 号、群号、本机绝对路径、 | 2026-11-13 |
 | [注入块规范](<guides/PROMPT_BLOCKS.md>) | 已归档（2026-12-08）：注入块与标签已合并为「提示词结构」。 | 2026-12-08 |
 | [定时任务](<guides/SCHEDULER.md>) | 按时区和规则到点发消息，或者到点叫 AI 来说。 | 2026-12-22 |
-| [一套调度器里的两种对话节奏](<guides/SCHEDULING_CONVERSATION.md>) | 整体调度流程图展示两代预设如何处理连续来信、等待补充和长任务。 | 2026-12-22 |
+| [一套调度器里的两种对话节奏](<guides/SCHEDULING_CONVERSATION.md>) | 整体调度流程图展示两代预设如何处理连续来信、等待补充和长任务。 | 2026-12-23 |
 | [安全基线与威胁模型](<guides/SECURITY_BASELINE.md>) | 本文把项目里已经实现的安全边界、已知的残余风险、以及每次发布必须回归的 | 2026-12-14 |
 | [定时静默](<guides/SILENCE.md>) | 运行总览 →「静默开关」卡片里的「定时静默」：按时间段自动让 AI 停下来，用来避开高峰价、省 token。 | 2026-12-01 |
 | [测试说明](<guides/TESTING.md>) | 通过的只回一行 ok <脚本> (<ms>)，失败才整段回放并汇总到最后一行的「失败：…」。 | 2026-12-17 |
@@ -209,6 +209,8 @@
 
 | 文档 | 说明 | 更新 |
 | --- | --- | --- |
+| [连发三句，AI 什么时候看到？换了角色，哪一轮生效？](<design/SESSION_DELIVERY_EXAMPLES.md>) | 用一次约电影的群聊，看看谁说了什么、AI 何时收到、DSH 里会多出哪些提示，以及哪些操作会多用一轮模型。 | 2026-12-23 |
+| [会话提示词如何投递与确认](<design/SESSION_PROMPT_DELIVERY.md>) | 用同一份计划处理系统提示词和对话投递，分别核验请求受理、模型实际输入与平台回执。 | 2026-12-23 |
 | [会话模型统一：身份 · 准入 · 节奏](<design/SESSION_UNIFICATION.md>) | 一个会话只有三件东西：一个身份（qq:group:456）、一份行为配置（声明式字段）、两个判定（openTurn() 决定能不能说话，paceVerdic… | 2026-12-22 |
 
 ### 在场
@@ -246,11 +248,11 @@
 | [注入块布局设计：标签即目录](<design/PROMPT_BLOCK_LAYOUT.md>) | 已归档（2026-12-08）：本文的「标签即目录」方案已被 PROMPT_STRUCTURE_NODES.md 与 docs/spec/PROMPT_ST… | 2026-12-08 |
 | [提示词结构改造：改动前基线](<design/PROMPT_STRUCTURE_BASELINE.md>) | config.json 含运行配置，备份只留在本机忽略目录，不提交、不外发。 | 2026-12-15 |
 | [提示词结构偏差记录](<design/PROMPT_STRUCTURE_DEVIATIONS.md>) | 用途：只记录实现与 PROMPT_STRUCTURE_IMPLEMENTATION_SPEC.md 不一致的地方；设计口径的选择（例如取消 <memory>… | 2026-12-10 |
-| [提示词结构实施规范](<design/PROMPT_STRUCTURE_IMPLEMENTATION_SPEC.md>) | 2026-12-08 修订：人格注入上限改为全局配置 prompt.personaInjectChars（默认 8000，1000–20000），不再是内部… | 2026-12-08 |
-| [提示词结构：统一节点模型](<design/PROMPT_STRUCTURE_NODES.md>) | 把注入块与提示词标签合并成同一套「提示词结构」：一个节点类型、一棵树、一次装配；核心、平台、插件、人格只是同一模型的不同来源。 | 2026-12-10 |
+| [提示词结构实施规范](<design/PROMPT_STRUCTURE_IMPLEMENTATION_SPEC.md>) | 2026-12-08 修订：人格注入上限改为全局配置 prompt.personaInjectChars（默认 8000，1000–20000），不再是内部… | 2026-12-23 |
+| [提示词结构：统一节点模型](<design/PROMPT_STRUCTURE_NODES.md>) | 把注入块与提示词标签合并成同一套「提示词结构」：一个节点类型、一棵树、一次装配；核心、平台、插件、人格只是同一模型的不同来源。 | 2026-12-23 |
 | [提示词体系重构 · 执行计划](<design/PROMPT_STRUCTURE_PLAN.md>) | 设计：PROMPT_STRUCTURE.md　规格：PROMPT_STRUCTURE_SPEC.md | 2026-12-08 |
 | [提示词体系 · 实施规格](<design/PROMPT_STRUCTURE_SPEC.md>) | 上游：PROMPT_STRUCTURE.md（设计与理由）。 | 2026-12-08 |
-| [提示词结构任务清单](<design/PROMPT_STRUCTURE_TASKS.md>) | 依据：PROMPT_STRUCTURE_NODES.md（设计定稿）与 PROMPT_STRUCTURE_IMPLEMENTATION_SPEC.md（实施… | 2026-12-08 |
+| [提示词结构任务清单](<design/PROMPT_STRUCTURE_TASKS.md>) | 依据：PROMPT_STRUCTURE_NODES.md（设计定稿）与 PROMPT_STRUCTURE_IMPLEMENTATION_SPEC.md（实施… | 2026-12-23 |
 
 ### 控制台
 
@@ -269,7 +271,7 @@
 
 | 文档 | 说明 | 更新 |
 | --- | --- | --- |
-| [Soulkit 记忆整理接入平台 Agent](<design/MEMORY_AGENT_PROCESSING.md>) | 让记忆插件通过核心的 Agent 契约在当前应用里建立可见工作区和整理对话，继承生效的 Agent 与模型，按任务计量，保持聊天与记忆整理相互隔离。 | 2026-12-21 |
+| [Soulkit 记忆整理接入平台 Agent](<design/MEMORY_AGENT_PROCESSING.md>) | 让记忆插件通过核心的 Agent 契约在当前应用里建立可见工作区和整理对话，继承生效的 Agent 与模型，按任务计量，保持聊天与记忆整理相互隔离。 | 2026-12-23 |
 | [Soulkit 记忆整理费用回放与验收预算](<design/MEMORY_COST_REPLAY.md>) | 按四天的接收时间重放，3,381 条可比记录形成 803 批，在继承平台 Flash 模型的中档假设下，记忆增量约 3.06 元/天，连同桥接约 6.81 … | 2026-12-21 |
 
 ### 运维
@@ -288,7 +290,7 @@
 
 | 文档 | 说明 | 更新 |
 | --- | --- | --- |
-| [日志与对话记录设计](<design/LOGS_AND_CONVERSATIONS.md>) | 桥接和控制中心共用运行日志读写契约。 | 2026-12-22 |
+| [日志与对话记录设计](<design/LOGS_AND_CONVERSATIONS.md>) | 桥接和控制中心共用运行日志读写契约。 | 2026-12-23 |
 | [人物库插件化：改动前基线](<design/PEOPLE_PLUGIN_BASELINE.md>) | 命令：npm run test:audit（jobs=4，175 个脚本） | 2026-12-15 |
 | [人物库从核心剥离：方案](<design/PEOPLE_PLUGIN_PLAN.md>) | 决议：提示词 A 方案（删核心 people 锚点，插件落插件区）；插件 id people；人物页 P3；配置项全部走插件 configSchema 自动… | 2026-12-10 |
 | [人物库插件化：接口与实施规格](<design/PEOPLE_PLUGIN_SPEC.md>) | 总方案见 PEOPLE_PLUGIN_PLAN.md；本文是当时的编码契约。 | 2026-12-12 |
@@ -302,7 +304,7 @@
 | [插件系统重构](<design/PLUGIN_SYSTEM_REFACTOR.md>) | 把插件包定死成一份 v2 契约——清单四个包内文件指针、一张权限表、一条目录标准、一份数据落点——让 0.5.0 的后续两步只写插件、只加数据，不再回头改内… | 2026-12-05 |
 | [插件系统 v2 实施规格](<design/PLUGIN_SYSTEM_SPEC.md>) | 定位：把 PLUGIN_SYSTEM_REFACTOR.md 的决策翻译成可以直接照着写代码的契约。 | 2026-12-15 |
 | [插件系统 v2 执行清单与偏差记录](<design/PLUGIN_SYSTEM_TASKS.md>) | 执行规则：一批做完、验收通过、跑完门禁，再开下一批；批内可以连续改，跨批不并行。 | 2026-12-02 |
-| [主动唤醒、人格与平台规则的会话级投递](<design/WAKE_PROMPT_AND_RULE_REFRESH.md>) | 让模型明确本次唤醒的目的，在长对话中保持角色设定和平台节奏，并让提示词结构页能核对每个会话实际使用的规则。 | 2026-12-22 |
+| [主动唤醒、人格与平台规则的会话级投递](<design/WAKE_PROMPT_AND_RULE_REFRESH.md>) | 后续改动以会话提示词如何投递与确认为提案。 | 2026-12-23 |
 
 ## archive/
 

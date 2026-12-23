@@ -157,7 +157,7 @@ function pickMedia(data) {
 }
 
 /** OneBot 的 id 可能是 number，也可能是 0（UID 解析失败）—— 0 一律当没有。 */
-function idText(value) {
+export function idText(value) {
   if (value === null || value === undefined) return '';
   const s = String(value).trim();
   return s === '0' ? '' : s;

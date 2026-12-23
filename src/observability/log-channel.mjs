@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { createLineReader, parseLine } from './log-format.mjs';
+import { printOperatorReply } from './operator-replies.mjs';
 
 export function operations(store, nexusOnly = false) {
   return async (op, body = {}) => {
@@ -33,6 +34,8 @@ export function collectProcess(proc, store, source, { bridge = false, onDisconne
   if (bridge) {
     const request = operations(store,true);
     proc.on('message', async packet => {
+      // 本地短句只给交互终端，不能进入 run.append、进程输出采集或日志导出。
+      if (packet?.kind === 'nexus-operator-reply') return printOperatorReply(packet.row);
       if (!packet || packet.kind !== 'nexus-log') return;
       if (packet.event) { run.append({ ...packet.event, channel:'event' }); return; }
       const result = { kind: 'nexus-log', id: packet.id };

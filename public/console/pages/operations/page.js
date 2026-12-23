@@ -98,13 +98,54 @@ export function init() {
   });
 }
 
+// 与日志分开展示。离开页面就清掉内容，不进入导出、搜索或持久缓存。
+function initOperatorReplies(host) {
+  const summary = host.querySelector('summary span');
+  const history = host.querySelector('ol');
+  let generation = 0;
+  let timer;
+  function reset(status) {
+    summary.textContent = status;
+    history.replaceChildren();
+  }
+  async function refresh(version) {
+    try {
+      const result = await api('/api/ops/operator-replies');
+      if (version !== generation) return;
+      if (!result.ok) throw Error();
+      const line = row => new Date(row.at).toLocaleTimeString() + ' · ' + row.role + '　' + row.text;
+      const rows = result.rows;
+      const latest = rows.length ? line(rows[0]) : '近 5 分钟暂无回应';
+      if (summary.textContent !== latest || history.childElementCount !== rows.length) {
+        summary.textContent = latest;
+        history.replaceChildren(...rows.map(row => {
+          const item = document.createElement('li');
+          item.textContent = line(row);
+          return item;
+        }));
+      }
+    } catch {
+      if (version === generation) reset('暂时无法读取');
+    }
+    if (version === generation) timer = setTimeout(() => refresh(version), 4000);
+  }
+  return {
+    open() { void refresh(++generation); },
+    leave() { ++generation; clearTimeout(timer); reset(''); host.open = false; },
+  };
+}
+
 function initLogs() {
   const byId = id => document.getElementById(id);
   const items = [
     {id:'logs',label:'日志'}, {id:'conversations',label:'对话'}, {id:'actions',label:'运维操作'},
   ];
   byId('opsTabs').innerHTML = tabsHtml({items,label:'日志与运维'});
-  byId('opsLogs').innerHTML = cardHtml({body:'<div id="opsReader"></div>'});
+  byId('opsLogs').innerHTML = cardHtml({body:
+    '<details id="opsReplies"><summary><strong>本地角色回应</strong>　<span></span></summary>' +
+    '<div class="meta">仅供操作者查看，不转发到聊天。内存中保留近 5 分钟的 12 条回应，不随日志导出。</div>' +
+    '<ol></ol></details><div id="opsReader"></div>'});
+  const replies = initOperatorReplies(byId('opsReplies'));
   const conversations = initConversations(byId('opsConversations'));
   const client = logClient();
   const confirm = (title,message,confirmText)=>confirmBox({title,message,confirmText,danger:true});
@@ -112,9 +153,10 @@ function initLogs() {
   const tabs = initTabs(byId('opsTabs'),{panelAttr:'data-ops-panel',onChange:update});
   function update() {
     reader.leave();
+    replies.leave();
     conversations.leave();
     if (getCurrentPage()!=='operations') return;
-    if (tabs.current()==='logs') reader.open();
+    if (tabs.current()==='logs') { reader.open(); replies.open(); }
     if (tabs.current()==='conversations') void conversations.open();
   }
   document.addEventListener('console:page-change',update);

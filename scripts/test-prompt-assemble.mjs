@@ -128,12 +128,25 @@ test('插件节点进插件区，正文里出现自己的顶层标签', () => {
   assert.match(result.text, /<memory-notes>\n记住的偏好\n<\/memory-notes>/);
 });
 
+test('关闭动作组时只报告停用状态，不调用子渲染器或记录未投递的标签', () => {
+  let rendered = 0;
+  const registry = createPromptRegistry();
+  registry.register({ id: 'identity', render: () => '身份' });
+  registry.register({ id: 'actions', render: () => '' });
+  registry.register({ id: 'actions.turn', render: () => { rendered++; return '回合'; } });
+  const tree = buildPromptTree({ nodes: registry.list(), enabled: { actions: false } });
+  const { report } = assemblePrompt({ tree });
+  assert.equal(rendered, 0);
+  assert.deepEqual(report.tags, ['identity']);
+  assert.equal(report.nodes.find(n => n.id === 'actions.turn').status, 'off');
+});
+
 test('required 空节点仍保留空节并告警', () => {
   const registry = createPromptRegistry();
-  registry.register({ id: 'safety', required: true, render: () => '' }, 'core');
+  registry.register({ id: 'identity', required: true, render: () => '' }, 'core');
   const tree = buildPromptTree({ nodes: registry.list(), profiles: ['wake'] });
   const result = assemblePrompt({ tree, config: {} });
-  assert.ok(result.text.includes('<safety>\n</safety>'));
+  assert.ok(result.text.includes('<identity>\n</identity>'));
   assert.ok(result.report.warnings.some((item) => item.code === 'required-empty'));
 });
 

@@ -11,7 +11,7 @@
 
 import { validateUnifiedEvent } from '../../event.mjs';
 import { backendInspectionOf, oneBotClient, rememberBackendInspection } from './connection.mjs';
-import { oneBotToUnified } from './inbound.mjs';
+import { idText, oneBotToUnified } from './inbound.mjs';
 import { oneBotBackend } from './transport.mjs';
 import {
   findFavByMd5,
@@ -43,6 +43,9 @@ function client() {
 
 // 本文件只服务 QQ 这一个平台：来源在这里写死（与 index.mjs 的 `id` 是同一个值）。
 const PLATFORM = 'qq';
+// 只为已探明的 SnowLuma 连接记录预热状态。覆盖桥接层同一轮的分钟级重试。
+const friendWarmups = new WeakMap();
+const FRIEND_WARMUP_COOLDOWN_MS = 5 * 60_000;
 
 /**
  * 动作交回的消息也必须是完整统一事件。
@@ -88,6 +91,9 @@ export async function probeBackend() {
   const c = oneBotClient();
   if (!c || typeof c.request !== 'function') return null;
   const res = await c.request('get_version_info', {});
+  if (okOf(res) && res.data?.app_name === 'SnowLuma') {
+    if (!friendWarmups.has(c)) friendWarmups.set(c, new Map());
+  } else friendWarmups.delete(c);
   if (!okOf(res) || !res.data) return null;
   rememberBackendInspection({ napCat: isNapCatVersionInfo(res.data) });
   return { name: String(res.data.app_name ?? '').trim() || null, version: String(res.data.app_version ?? '').trim() || null };
@@ -124,46 +130,148 @@ async function sendPoke({ conversation, targetId }) {
   return { targetId: targetId == null ? null : String(targetId) };
 }
 
-async function getHistory({ conversation, count }) {
+// 只拆历史接口的 OneBot 字符串消息。先认未转义的段，再对文字反转义一次，
+// 否则用户手打的 &#91;CQ:at,...&#93; 也会变成指向。绝不扫描数组内的文字或 raw_message。
+function historySegments(message) {
+  if (typeof message !== 'string') return message;
+  const segments = [];
+  const appendText = value => {
+    const text = value.replaceAll('&#91;', '[').replaceAll('&#93;', ']').replaceAll('&amp;', '&');
+    if (text) segments.push({ type: 'text', data: { text } });
+  };
+  let offset = 0;
+  for (const match of message.matchAll(/\[CQ:(at|reply),([^\[\]\r\n]{1,512})\]/g)) {
+    const [, type, params] = match;
+    const fields = new Map();
+    const valid = params.split(',').every(pair => {
+      const at = pair.indexOf('=');
+      const name = pair.slice(0, at);
+      if (at <= 0 || !/^\w+$/.test(name) || fields.has(name)) return false;
+      fields.set(name, pair.slice(at + 1));
+      return true;
+    });
+    const key = type === 'at' ? 'qq' : 'id';
+    const id = fields.get(key) ?? '';
+    if (!valid || !(type === 'at' ? /^(all|[1-9]\d*)$/ : /^-?[1-9]\d*$/).test(id)) continue;
+    appendText(message.slice(offset, match.index));
+    segments.push({ type, data: { [key]: id } });
+    offset = match.index + match[0].length;
+  }
+  appendText(message.slice(offset));
+  return segments;
+}
+
+// 历史页有请求地址，可补缺项，但不能覆盖冲突的归属。按 id 取消息没有这层保证，
+// 机器人自己的私聊必须能从回执确定收件人，不能把机器人 id 当成任意私聊的对端。
+function addressedMessage(item, selfId, conversation = null) {
+  if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
+  const account = idText(selfId);
+  const self = idText(item.self_id) || account;
+  const group = idText(item.group_id);
+  const type = String(item.message_type ?? '').trim().toLowerCase() || conversation?.type || (group ? 'group' : 'private');
+  const expected = idText(conversation?.id);
+  const user = idText(item.user_id);
+  const sent = item.post_type === 'message_sent';
+  const sender = idText(item.sender?.user_id) || (sent && self ? self : user);
+  const target = idText(item.target_id);
+  if (account && self !== account) return null;
+  if (conversation && (type !== conversation.type || !expected)) return null;
+  if (sent && self && sender !== self) return null;
+  if (!sender && (account || type === 'private')) return null;
+  const row = { ...item, message_type: type, self_id: self, user_id: sender };
+  if (sender) row.sender = { ...item.sender, user_id: sender };
+  if (type === 'group') {
+    if (group && expected && group !== expected) return null;
+    if (user && user !== sender) return null;
+    row.group_id = group || expected;
+  } else if (type === 'private' && !group) {
+    if (sent || (self && sender === self)) {
+      const peer = user !== sender ? user : '';
+      if (target && peer && target !== peer) return null;
+      row.user_id = target || peer || expected;
+      if (!row.user_id || row.user_id === self) return null;
+    } else {
+      if (user && user !== sender) return null;
+      if (target && self && target !== self) return null;
+      row.user_id = sender;
+    }
+    if (expected && row.user_id !== expected) return null;
+  } else return null;
+  return row;
+}
+
+// SnowLuma 刷新好友列表时会更新内部 UIN → UID 映射。并发补收共享一次预热，
+// 不保存名单，也不把名单当历史。无论预热成败，都由桥接层保留时间窗口并重试原请求。
+async function warmFriendMapping(c, account) {
+  const accounts = friendWarmups.get(c);
+  if (!accounts || c !== oneBotClient()) return;
+  const now = Date.now();
+  for (const [id, state] of accounts) if (state.until <= now) accounts.delete(id);
+  if (accounts.has(account)) return accounts.get(account).pending;
+  const state = { until: Infinity };
+  accounts.set(account, state);
+  state.pending = (async () => {
+    try { await c.request('get_friend_list', {}, { timeoutMs: 5000 }); }
+    catch { /* 连接可能已关闭，保留原历史查询错误。 */ }
+    finally { state.until = Date.now() + FRIEND_WARMUP_COOLDOWN_MS; }
+  })();
+  return state.pending;
+}
+
+async function getHistory({ conversation, count, selfId }) {
   const max = Math.min(500, Math.max(1, Number(count) || 100));
   const action = conversation.type === 'private' ? 'get_friend_msg_history' : 'get_group_msg_history';
   const params = conversation.type === 'private'
     ? { user_id: oneBotId(conversation.id), count: max }
     : { group_id: oneBotId(conversation.id), count: max };
-  const res = await client().request(action, params);
-  if (!okOf(res)) throw failOf(res, action);
-  const list = Array.isArray(res.data?.messages) ? res.data.messages : [];
+  const c = client();
+  const account = idText(selfId);
+  const res = await c.request(action, params);
+  if (!okOf(res)) {
+    const error = failOf(res, action);
+    if (conversation.type === 'private' && /^[1-9]\d*$/.test(account) && Number.isSafeInteger(Number(account))
+        && Number.isSafeInteger(params.user_id) && params.user_id > 0 && String(params.user_id) !== account
+        && res?.status === 'failed' && res.wording === `failed to resolve UID for UIN ${params.user_id}`) {
+      await warmFriendMapping(c, account);
+    }
+    throw error;
+  }
+  const list = res.data?.messages;
+  if (!Array.isArray(list)) throw new Error('历史消息回执缺少消息列表');
   // 历史与实时入站走同一个翻译：调用方拿到的每一条都是统一事件，不必再认 OneBot 的键名。
   // 历史条目不一定回带会话 id：按这次请求的地址补齐，否则会话字段会是空的。
   const messages = [];
   let firstError = '';
   for (const item of list) {
+    // 只有补收调用才传可信账号。普通历史查询保留双方发言。
+    if (account && (idText(item?.self_id) || account) === account
+        && (item?.post_type === 'message_sent' || idText(item?.sender?.user_id) === account || idText(item?.user_id) === account)) continue;
+    const row = addressedMessage(item, account, conversation);
+    if (!row) {
+      firstError ||= '无法确认消息归属';
+      continue;
+    }
     const { event, reason } = adoptMessage({
-      ...item,
-      message_type: conversation.type,
-      user_id: item?.user_id ?? item?.sender?.user_id ?? (conversation.type === 'private' ? conversation.id : undefined),
-      ...(conversation.type === 'group' ? { group_id: item?.group_id ?? conversation.id } : {}),
+      ...row, message_id: idText(row.message_id), message: historySegments(row.message),
     });
     if (event) messages.push(event);
     else if (!firstError) firstError = reason;
   }
   // 一条坏记录只跳过它自己；整页都坏说明后端形状变了，说出来比静默返回空更有用。
-  if (!messages.length && list.length) throw new Error(`历史消息里没有一条能构成统一事件：${firstError}`);
+  if (!messages.length && firstError) throw new Error(`历史消息里没有一条能构成统一事件：${firstError}`);
   return { messages };
 }
 
-async function getMessage({ messageId, timeoutMs }) {
+async function getMessage({ messageId, timeoutMs, selfId }) {
   const id = String(messageId ?? '').trim();
   if (!id) throw new Error('message.get 需要 messageId');
   const opts = Number.isFinite(Number(timeoutMs)) && Number(timeoutMs) > 0 ? { timeoutMs: Number(timeoutMs) } : undefined;
   const res = await client().request('get_msg', { message_id: oneBotId(id) }, opts);
   if (!okOf(res)) throw failOf(res, 'get_msg');
   const data = res.data;
-  if (!data || typeof data !== 'object') return { event: null };
-  // get_msg 的回执不保证带 message_type：群消息以 group_id 判定，其余按私聊。
-  // 私聊的会话 id 就是对方，回执里可能只出现在 sender.user_id 上。
-  const type = String(data.message_type ?? '').trim().toLowerCase() || (data.group_id != null ? 'group' : 'private');
-  const { event, reason } = adoptMessage({ ...data, message_type: type, user_id: data.user_id ?? data.sender?.user_id });
+  const row = addressedMessage(data, selfId);
+  if (!row || (row.message_id != null && String(row.message_id) !== id)) return { event: null };
+  const { event, reason } = adoptMessage(row);
   if (!event) throw new Error(`get_msg 返回的消息不是合法的统一事件：${reason}`);
   return { event };
 }

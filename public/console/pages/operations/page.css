@@ -1,1 +1,5 @@
 #section-operations [data-ops-panel][hidden] { display: none; }
+#opsReplies { margin-bottom: 12px; overflow-wrap: anywhere; }
+#opsReplies summary { cursor: pointer; }
+#opsReplies .meta, #opsReplies li { margin-top: 6px; }
+#opsReplies ol { padding-left: 1.6em; max-height: 12em; overflow: auto; }

@@ -39,15 +39,24 @@ export function safetyBoundaryHeading() {
   return '能力边界：';
 }
 
+/** 只有工具发送时，最后一句才是留给操作者的。 */
+export function operatorReplyNotice(mode) {
+  return mode === 'tool'
+    ? '最后用角色口吻写一句自然的回应或感想，仅供操作者查看。即使没接话也可以写，不要汇报操作、复述消息或写推理过程。'
+    : '';
+}
+
 /** 三档送达方式的整段说明；未知档位返回空串。 */
 const DELIVERY_TEXTS = Object.freeze({
-  tool: '文本输出不会自动发送，发言请使用本回合的发送工具。',
+  tool: '文本输出不会自动发送，发言请使用本回合的发送工具。' + operatorReplyNotice('tool'),
   forward: '文本回复会自动转发。仅在管理员从管理端明确指定另发的内容和目标时调用发送工具。',
   '': '回复直接呈现给管理员，不要用发送工具发回本会话。',
 });
 
 /** @param {string} [mode] `tool` / `forward` / 空串（管理员通道） */
-export function deliveryNotice(mode = '') {
+export function deliveryNotice(mode = '', canSend = true) {
+  if (!canSend && mode === 'tool') return '文本输出不会自动发送。' + operatorReplyNotice(mode);
+  if (!canSend && mode === 'forward') return '文本回复会自动转发。';
   return DELIVERY_TEXTS[String(mode ?? '')] ?? '';
 }
 

@@ -14,6 +14,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join as joinPath } from 'node:path';
 import { createScheduler } from '../src/scheduler/engine.js';
+import { CORE_NODES } from '../src/runtime/prompt-core-nodes.mjs';
+import { promptTreeDocument } from '../src/runtime/prompt-api.mjs';
 import { configureKeys, isSessionKey, parseKey } from '../src/session/key.mjs';
 import { applyBehaviorPatch, behaviorFieldSpecs, behaviorPatchFromFlat, behaviorToFlat } from '../src/session/behavior.mjs';
 import { behaviorSchedulingSpecs, behaviorSchedulingValues, presetOfScheduling, resolveSchedulingConfig, SCHEDULING_PRESET_CHOICES, SCHEDULING_PRESET_VALUES, schedulingFieldSpecs, schedulingPatchFromFlat, schedulingToFlat } from '../src/scheduling/config.mjs';
@@ -669,6 +671,11 @@ function fixtureSessionAgent(state, key) {
 
 function fixturePromptTree(state) {
   const enabled = (id, fallback = true) => (state.promptEnabled[id] === undefined ? fallback : Boolean(state.promptEnabled[id]));
+  const switches = promptTreeDocument({
+    nodes: CORE_NODES.filter(n => ['safety', 'actions'].includes(n.id) || n.parent === 'actions')
+      .map(n => ({ ...n, owner: 'core', when: { profiles: n.profiles }, delivery: { fold: n.fold } })),
+    enabled: state.promptEnabled,
+  });
   const nodes = [
     { id: 'notice', parent: null, depth: 1, anchor: 'notice', order: 0, label: '前情提要', tag: 'notice', section: 'section', source: 'core', profiles: ['wake'], reasons: [], fold: 'full', required: false, enabled: enabled('notice'), switchable: true, switchReason: '', hasChildren: true },
     { id: 'notice.backfill', parent: 'notice', depth: 2, anchor: 'notice', order: 10, label: '补看消息', tag: 'notice', section: 'inline', source: 'core', profiles: ['wake'], reasons: [], fold: 'full', required: false, enabled: enabled('notice.backfill'), switchable: true, switchReason: '', hasChildren: false },
@@ -676,6 +683,7 @@ function fixturePromptTree(state) {
     { id: 'mechanics', parent: null, depth: 1, anchor: 'mechanics', order: 0, label: '平台机制说明', tag: 'mechanics', section: 'section', source: 'core', profiles: ['wake'], paths:['wake','continuity'], channels:['message','system'], reasons: [], fold: 'auto', required: false, enabled: enabled('mechanics'), switchable: true, switchReason: '', hasChildren: false },
     { id: 'soulkit-memory', parent: null, depth: 1, anchor: 'plugin-zone', order: 0, label: 'Soulkit 记忆', tag: 'soulkit-memory', section: 'section', source: 'plugin:soulkit-memory', profiles: ['wake', 'continuity'], paths:['wake','continuity','midturn'], dynamic: true,
       deliveries: { midturn: { attempts: 2, included: 1, last: { at: Date.now(), status: 'no-match', chars: 0 } } }, reasons: [], fold: 'full', required: false, enabled: enabled('soulkit-memory'), switchable: true, switchReason: '', hasChildren: false },
+    ...switches.nodes,
   ];
   return {
     profile: 'wake', totalWarn: 20000, personaInjectChars: 8000, autoFold: true, refreshWakes: 30, ...state.promptGlobals,
@@ -1083,6 +1091,8 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
       // 定时任务：直接用真实的调度引擎（临时数据文件 + 假发送），预览里看到的规则计算与真实一致
       if (path === '/api/scheduler' || path.startsWith('/api/scheduler/')) return handleFixtureScheduler(req, method, path, json, requests);
       if (path === '/api/silence') return handleFixtureSilence(req, method, json, requests, state);
+      if (method === 'GET' && path === '/api/ops/operator-replies') return json({ok:true,
+        rows:[{at:Date.now(),role:'测试角色',text:'今天这本书真好看！<img src=x>'}]});
 
       let body = {};
       if (method !== 'GET') {
@@ -1142,7 +1152,7 @@ export async function startConsoleFixture({ port = 0, original = false, htmlPath
         for (const key of ['totalWarn', 'personaInjectChars', 'refreshWakes', 'autoFold']) {
           if (body[key] !== undefined) state.promptGlobals[key] = tree[key] = body[key];
         }
-        return json({ ok: true, ...tree });
+        return json({ ok: true, ...fixturePromptTree(state) });
       }
       // 市场路由必须排在插件 id 正则之前：market 也匹配插件 id 的形状。
       if (path.startsWith('/api/plugins/market')) {

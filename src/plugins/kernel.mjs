@@ -353,15 +353,23 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
       throw new Error(`console.route 的 path 非法：${routePath}`);
     }
     if (typeof definition.handler !== 'function') throw new Error('console.route 缺少 handler');
-    return { pluginId, method, path: routePath, handler: definition.handler };
+    // 用户发起的控制台操作可以显式申请较长时限，不改变聊天钩子的预算。
+    const { timeoutMs, maxBytes = 256 * 1024 } = definition;
+    if (timeoutMs !== undefined && (!Number.isSafeInteger(timeoutMs) || timeoutMs < 100 || timeoutMs > 60000)) {
+      throw new Error('console.route 的 timeoutMs 必须为 100–60000 的整数');
+    }
+    if (!Number.isSafeInteger(maxBytes) || maxBytes < 1024 || maxBytes > 2 * 1024 * 1024) {
+      throw new Error('console.route 的 maxBytes 必须是 1 KiB 到 2 MiB 的整数字节数');
+    }
+    return { pluginId, method, path: routePath, handler: definition.handler, timeoutMs, maxBytes };
   }
 
-  function registerPendingConsoleRoute(definition, pluginId, pending) {
+  function registerPendingConsoleRoute(definition, pluginId, pending, lifetime) {
     const route = prepareConsoleRoute(definition, pluginId);
     if (pending.consoleRoutes.some((item) => item.method === route.method && item.path === route.path)) {
       throw new Error(`console.route 重复注册：${route.method} ${route.path}`);
     }
-    pending.consoleRoutes.push(route);
+    pending.consoleRoutes.push({ ...route, lifetime });
     return true;
   }
 
@@ -389,26 +397,32 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
       const otherMethod = [...consoleRoutes.keys()].some((key) => key.startsWith(`${pluginId} `) && key.endsWith(` ${routePath}`));
       return otherMethod ? { status: 405, json: { error: '方法不允许' } } : { status: 404, json: { error: '接口不存在' } };
     }
+    const deadline = new AbortController();
+    const signal = AbortSignal.any([deadline.signal, route.lifetime]);
     let result;
     try {
       result = await withTimeout(
-        Promise.resolve().then(() => route.handler({ query, body, headers })),
-        config.limits.hookTimeoutMs,
+        Promise.resolve().then(() => route.handler({ query, body, headers, signal })),
+        route.timeoutMs ?? config.limits.hookTimeoutMs,
         `${pluginId}.console`,
       );
     } catch (error) {
       audit.append('error', { id: pluginId, where: `console ${routePath}`, message: error?.message ?? String(error) });
+      if (error?.code === 'PLUGIN_HOOK_TIMEOUT') {
+        deadline.abort(error);
+        return { status: 504, json: { error: '插件请求超时，请刷新核对结果。' } };
+      }
       return { status: 500, json: { error: '插件接口出错' } };
     }
     if (!result || typeof result !== 'object') return { status: 204 };
     const status = Number.isInteger(result.status) ? result.status : 200;
     if (result.json !== undefined) {
       const text = JSON.stringify(result.json);
-      if (Buffer.byteLength(text) > 256 * 1024) return { status: 500, json: { error: '插件接口返回过大' } };
+      if (Buffer.byteLength(text) > route.maxBytes) return { status: 500, json: { error: '插件接口返回过大' } };
       return { status, json: result.json };
     }
     if (typeof result.text === 'string') {
-      if (Buffer.byteLength(result.text) > 256 * 1024) return { status: 500, json: { error: '插件接口返回过大' } };
+      if (Buffer.byteLength(result.text) > route.maxBytes) return { status: 500, json: { error: '插件接口返回过大' } };
       return { status, text: result.text };
     }
     return { status };
@@ -732,7 +746,7 @@ export async function createPluginKernel({ rootDir, builtinRoot = null, stateDir
         },
         listTransports: () => deps.transportRegistry?.list?.() ?? [],
         unregisterTransport: (pluginId) => deps.transportRegistry?.unregisterTransportsByOwner?.(pluginId) ?? [],
-        registerConsoleRoute: (definition, pluginId) => registerPendingConsoleRoute(definition, pluginId, pending),
+        registerConsoleRoute: (definition, pluginId) => registerPendingConsoleRoute(definition, pluginId, pending, lifetime.signal),
         // 动作注册只登记声明，真正入表在 commit（那时才确定插件是 active）；
         // 与清单 `actions` 段的一致性校验在 activate 之后统一做。
         registerPluginActions: (definition, pluginId) => {

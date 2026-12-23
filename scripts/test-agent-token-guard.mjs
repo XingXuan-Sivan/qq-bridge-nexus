@@ -116,11 +116,11 @@ test('③ 控制台换令牌只给控制台；二代里不往群里发拦截通�
   const src = fs.readFileSync(new URL('../src/bridge-runtime.js', import.meta.url), 'utf8');
   // 旧「二代仿真（reserved2）一律不发拦截通知」随模式概念删除：单管道之后没有
   // reserved2 / chat 分支。新口径是「只有本来会转发出去的文本才在会话里提示，
-  // 内部输出只记日志」，转发与否由平台调度的 delivery.mode 决定
+  // 本地回应不发到聊天」，转发与否由平台调度的 delivery.mode 决定
   // （见 src/bridge.js 回合结束的自动转发分支）。
   assert.match(
     src,
-    /if \(cfg\.security\?\.interceptNotify !== false && deliveryModeV2\(\) === 'forward'\) \{\s*\n\s*await sendToQQ\(key, '⚠️ 本条回复因疑似包含敏感信息/,
+    /if \(cfg\.security\?\.interceptNotify !== false && deliveryModeV2\(key\) === 'forward'\) \{\s*\n\s*await sendToQQ\(key, '⚠️ 本条回复因疑似包含敏感信息/,
     '被拦的最终回复只在本来会转发时才提示',
   );
   assert.match(

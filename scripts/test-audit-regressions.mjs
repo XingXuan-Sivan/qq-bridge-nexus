@@ -240,7 +240,9 @@ await test('R11 mdToPlain 保留 * 列表与乘法式，且拒绝二次方退化
 
   const evil = `${'!['.repeat(20000)}${'[a]('.repeat(10000)}`;
   const t0 = Date.now();
-  mdToPlain(evil);
+  assert.equal(mdToPlain(evil), evil);
+  const prefix = '![图](img) [链接](url) **文字** ';
+  assert.equal(mdToPlain(prefix + evil), '图 链接 (url) 文字 ' + evil);
   const elapsed = Date.now() - t0;
   assert.ok(elapsed < 500, `畸形 Markdown 不得卡住事件循环（实际 ${elapsed}ms）`);
 });
